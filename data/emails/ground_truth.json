@@ -1,0 +1,525 @@
+[
+  {
+    "id": "email_01",
+    "from": "John Miller <purchasing@apexind.com>",
+    "subject": "Purchase Order - Valves",
+    "body": "Hello Desk team,\n\nPlease process an order for 10 units of SKU MS-VLV-0100. We need these delivered by next Friday (2026-10-15). Standard delivery to our main plant dock.\n\nThank you,\nJohn Miller\nApex Industrial Corp",
+    "customer": "Apex Industrial Corp",
+    "intent": "order",
+    "secondary_intents": [],
+    "urgency": "medium",
+    "confidence": 0.95,
+    "requested_date": "2026-10-15",
+    "line_items": [
+      {
+        "sku": "MS-VLV-0100",
+        "product_description": "High-Pressure Ball Valve",
+        "quantity": 10,
+        "unit": "units"
+      }
+    ]
+  },
+  {
+    "id": "email_02",
+    "from": "Sarah Jenkins <ops@vortexenergy.com>",
+    "subject": "Urgent pump requirement",
+    "body": "Hi Desk,\n\nOur cooling loop pump failed this morning. We urgently need 2 units of your 2-inch submersible sump pump with stainless casing. Please rush these out today if possible!\n\nBest,\nSarah Jenkins\nVortex Energy Systems",
+    "customer": "Vortex Energy Systems",
+    "intent": "order",
+    "secondary_intents": [],
+    "urgency": "critical",
+    "confidence": 0.9,
+    "requested_date": null,
+    "line_items": [
+      {
+        "sku": null,
+        "product_description": "2-inch submersible sump pump with stainless casing",
+        "quantity": 2,
+        "unit": "units"
+      }
+    ]
+  },
+  {
+    "id": "email_03",
+    "from": "Robert Chen <orders@titanpipe.com>",
+    "subject": "Status check on ORD-2026-1045",
+    "body": "Good morning,\n\nCould you please provide a tracking update on our pending order ORD-2026-1045? Our site crew is awaiting the shipment.\n\nThanks,\nRobert Chen\nTitan Pipeline Solutions",
+    "customer": "Titan Pipeline Solutions",
+    "intent": "status",
+    "secondary_intents": [],
+    "urgency": "medium",
+    "confidence": 0.98,
+    "requested_date": null,
+    "line_items": []
+  },
+  {
+    "id": "email_04",
+    "from": "Elena Rostova <supply@blueridgechem.com>",
+    "subject": "Damaged goods in delivery for ORD-2026-1120",
+    "body": "Dear Meridian Support,\n\nWe unpacked order ORD-2026-1120 this afternoon and found 4 of the raised face flanges severely gouged and unsealed. The wooden crate arrived crushed. This is unacceptable for high-pressure lines.\n\nElena Rostova\nBlue Ridge Chemical Co",
+    "customer": "Blue Ridge Chemical Co",
+    "intent": "complaint",
+    "secondary_intents": [],
+    "urgency": "high",
+    "confidence": 0.95,
+    "requested_date": null,
+    "line_items": []
+  },
+  {
+    "id": "email_05",
+    "from": "Marcus Vance <procurement@pinnaclemfg.com>",
+    "subject": "RMA request for excess gasket inventory",
+    "body": "Hello,\n\nWe over-ordered on our recent turnaround and would like an RMA to return 8 packs of spiral wound gaskets (unopened, original packaging). Order was received 12 days ago.\n\nRegards,\nMarcus Vance\nPinnacle Manufacturing Ltd",
+    "customer": "Pinnacle Manufacturing Ltd",
+    "intent": "return",
+    "secondary_intents": [],
+    "urgency": "low",
+    "confidence": 0.95,
+    "requested_date": null,
+    "line_items": [
+      {
+        "sku": null,
+        "product_description": "spiral wound gaskets unopened packs",
+        "quantity": 8,
+        "unit": "packs"
+      }
+    ]
+  },
+  {
+    "id": "email_06",
+    "from": "Dave Kowalski <maintenance@cascadepulp.com>",
+    "subject": "New order and quick tracking check",
+    "body": "Desk team,\n\nFirst, please enter a new purchase order for 50 pieces of MS-FAS-1350. Need them by 2026-11-01.\nAlso, can you tell us where our previous shipment ORD-2026-1088 is currently located?\n\nDave Kowalski\nCascade Paper & Pulp",
+    "customer": "Cascade Paper & Pulp",
+    "intent": "order",
+    "secondary_intents": [
+      "status"
+    ],
+    "urgency": "medium",
+    "confidence": 0.92,
+    "requested_date": "2026-11-01",
+    "line_items": [
+      {
+        "sku": "MS-FAS-1350",
+        "product_description": "Heavy Hex Bolt Pack",
+        "quantity": 50,
+        "unit": "pieces"
+      }
+    ]
+  },
+  {
+    "id": "email_07",
+    "from": "Linda Zhang <estimating@ironcladmech.com>",
+    "subject": "Wrong item delivered - RMA requested",
+    "body": "Hi Desk,\n\nWe ordered carbon steel gate valves on ORD-2026-1215, but your warehouse shipped us butterfly valves instead. We cannot use these. Please issue an RMA return label and refund our account immediately.\n\nLinda Zhang\nIronclad Mechanical",
+    "customer": "Ironclad Mechanical",
+    "intent": "complaint",
+    "secondary_intents": [
+      "return"
+    ],
+    "urgency": "high",
+    "confidence": 0.94,
+    "requested_date": null,
+    "line_items": []
+  },
+  {
+    "id": "email_08",
+    "from": "Tom Bradley <warehouse@redwoodpower.com>",
+    "subject": "Consolidated Material Request",
+    "body": "Hello,\n\nPlease quote and book the following items:\n1. 15 units of MS-SAF-1850\n2. 4 rolls of 1/2-inch expanded PTFE joint sealant ribbon\n3. 20 lengths of 2-inch seamless carbon steel pipe\n\nTarget delivery date is 2026-11-15.\n\nTom Bradley\nRedwood Power & Water",
+    "customer": "Redwood Power & Water",
+    "intent": "order",
+    "secondary_intents": [],
+    "urgency": "medium",
+    "confidence": 0.91,
+    "requested_date": "2026-11-15",
+    "line_items": [
+      {
+        "sku": "MS-SAF-1850",
+        "product_description": "Safety Equipment",
+        "quantity": 15,
+        "unit": "units"
+      },
+      {
+        "sku": null,
+        "product_description": "1/2-inch expanded PTFE joint sealant ribbon",
+        "quantity": 4,
+        "unit": "rolls"
+      },
+      {
+        "sku": null,
+        "product_description": "2-inch seamless carbon steel pipe",
+        "quantity": 20,
+        "unit": "lengths"
+      }
+    ]
+  },
+  {
+    "id": "email_09",
+    "from": "Emily Davis <buyers@greatlakesfab.com>",
+    "subject": "Question regarding Net 30 credit applications",
+    "body": "Good afternoon,\n\nWe are looking to set up an open trade account with Meridian. Could you send over the credit application form and details on your volume rebate schedule?\n\nEmily Davis\nGreat Lakes Fabrication",
+    "customer": "Great Lakes Fabrication",
+    "intent": "other",
+    "secondary_intents": [],
+    "urgency": "low",
+    "confidence": 0.96,
+    "requested_date": null,
+    "line_items": []
+  },
+  {
+    "id": "email_10",
+    "from": "Carlos Mendez <spares@gulfcoastrefining.com>",
+    "subject": "EMERGENCY: 4-Gas detectors required",
+    "body": "Desk Helpdesk,\n\nWe have an emergency outage tomorrow morning and require 6 portable multi-gas detectors (4-gas: O2, LEL, CO, H2S). Can you dispatch these via courier today?\n\nCarlos Mendez\nGulf Coast Refining Inc",
+    "customer": "Gulf Coast Refining Inc",
+    "intent": "order",
+    "secondary_intents": [],
+    "urgency": "critical",
+    "confidence": 0.93,
+    "requested_date": null,
+    "line_items": [
+      {
+        "sku": null,
+        "product_description": "portable multi-gas detectors (4-gas: O2, LEL, CO, H2S)",
+        "quantity": 6,
+        "unit": "units"
+      }
+    ]
+  },
+  {
+    "id": "email_11",
+    "from": "Fiona Gallagher <supplies@highlandmarine.com>",
+    "subject": "Delivery ETA for shipment ORD-2026-1302",
+    "body": "Hello,\n\nCan you check the current carrier status for order ORD-2026-1302? The drydock team needs an exact delivery window.\n\nFiona Gallagher\nHighland Marine Services",
+    "customer": "Highland Marine Services",
+    "intent": "status",
+    "secondary_intents": [],
+    "urgency": "high",
+    "confidence": 0.97,
+    "requested_date": null,
+    "line_items": []
+  },
+  {
+    "id": "email_12",
+    "from": "Kevin O'Connor <logistics@summitmining.com>",
+    "subject": "Repeat Order for Slurry Pump Spares",
+    "body": "Please dispatch 3 units of SKU MS-PMP-0350 to our processing plant site. Bill against our Net 30 account.\n\nKevin O'Connor\nSummit Mining Operations",
+    "customer": "Summit Mining Operations",
+    "intent": "order",
+    "secondary_intents": [],
+    "urgency": "medium",
+    "confidence": 0.96,
+    "requested_date": null,
+    "line_items": [
+      {
+        "sku": "MS-PMP-0350",
+        "product_description": "Slurry Pump",
+        "quantity": 3,
+        "unit": "units"
+      }
+    ]
+  },
+  {
+    "id": "email_13",
+    "from": "Patricia Wright <purchasing@metrowastewater.gov>",
+    "subject": "Severe delay on order ORD-2026-1011",
+    "body": "To Customer Operations:\n\nOur order ORD-2026-1011 was promised three days ago. Our technicians are standing idle waiting for the gate valves. If this is not delivered by tomorrow 8 AM, we will cancel the order.\n\nPatricia Wright\nMetro Wastewater Authority",
+    "customer": "Metro Wastewater Authority",
+    "intent": "complaint",
+    "secondary_intents": [],
+    "urgency": "critical",
+    "confidence": 0.95,
+    "requested_date": null,
+    "line_items": []
+  },
+  {
+    "id": "email_14",
+    "from": "Greg Larson <parts@zenithaero.com>",
+    "subject": "Return authorization for unneeded flanges",
+    "body": "Hello,\n\nWe have 12 units of 3-inch slip-on flanges from order ORD-2026-1250 that are no longer required due to an engineering change. They are brand new and crated. Please email RMA instructions.\n\nGreg Larson\nZenith Aerospace Ground",
+    "customer": "Zenith Aerospace Ground",
+    "intent": "return",
+    "secondary_intents": [],
+    "urgency": "low",
+    "confidence": 0.95,
+    "requested_date": null,
+    "line_items": [
+      {
+        "sku": null,
+        "product_description": "3-inch slip-on flanges",
+        "quantity": 12,
+        "unit": "units"
+      }
+    ]
+  },
+  {
+    "id": "email_15",
+    "from": "Alicia Morales <orders@northernheavy.com>",
+    "subject": "Tracking ORD-2026-1340 and billing discrepancy",
+    "body": "Hi,\n\nCould you look into ORD-2026-1340? The carrier tracking hasn't updated in 4 days. Furthermore, we noticed an overcharge of $240 on the invoice compared to our agreed rate card.\n\nAlicia Morales\nNorthern Heavy Industries",
+    "customer": "Northern Heavy Industries",
+    "intent": "status",
+    "secondary_intents": [
+      "complaint"
+    ],
+    "urgency": "high",
+    "confidence": 0.92,
+    "requested_date": null,
+    "line_items": []
+  },
+  {
+    "id": "email_16",
+    "from": "John Miller <purchasing@apexind.com>",
+    "subject": "Urgent Pipe Requirement",
+    "body": "Desk,\n\nWe need 10 lengths of 4-inch Schedule 40 seamless carbon steel pipe delivered by 2026-11-20. Standard FOB shipping.\n\nJohn Miller\nApex Industrial Corp",
+    "customer": "Apex Industrial Corp",
+    "intent": "order",
+    "secondary_intents": [],
+    "urgency": "medium",
+    "confidence": 0.93,
+    "requested_date": "2026-11-20",
+    "line_items": [
+      {
+        "sku": null,
+        "product_description": "4-inch Schedule 40 seamless carbon steel pipe",
+        "quantity": 10,
+        "unit": "lengths"
+      }
+    ]
+  },
+  {
+    "id": "email_17",
+    "from": "Sarah Jenkins <ops@vortexenergy.com>",
+    "subject": "Where is ORD-2026-1410?",
+    "body": "Hi Desk,\n\nJust checking whether ORD-2026-1410 has cleared the dispatch dock yet. Let us know carrier PRO number.\n\nSarah Jenkins\nVortex Energy Systems",
+    "customer": "Vortex Energy Systems",
+    "intent": "status",
+    "secondary_intents": [],
+    "urgency": "low",
+    "confidence": 0.97,
+    "requested_date": null,
+    "line_items": []
+  },
+  {
+    "id": "email_18",
+    "from": "Robert Chen <orders@titanpipe.com>",
+    "subject": "PO for Sensors",
+    "body": "Please place an order for 4 units of MS-SNS-1600. Need delivery by 2026-12-01.\n\nRobert Chen\nTitan Pipeline Solutions",
+    "customer": "Titan Pipeline Solutions",
+    "intent": "order",
+    "secondary_intents": [],
+    "urgency": "medium",
+    "confidence": 0.96,
+    "requested_date": "2026-12-01",
+    "line_items": [
+      {
+        "sku": "MS-SNS-1600",
+        "product_description": "Sensor / Transmitter",
+        "quantity": 4,
+        "unit": "units"
+      }
+    ]
+  },
+  {
+    "id": "email_19",
+    "from": "Marcus Vance <procurement@pinnaclemfg.com>",
+    "subject": "Missing items in shipment for ORD-2026-1199",
+    "body": "Attention Desk:\n\nThe packing slip for ORD-2026-1199 stated 20 hex bolt sets, but only 10 were inside the crate. Please ship the remaining 10 sets immediately.\n\nMarcus Vance\nPinnacle Manufacturing Ltd",
+    "customer": "Pinnacle Manufacturing Ltd",
+    "intent": "complaint",
+    "secondary_intents": [],
+    "urgency": "high",
+    "confidence": 0.94,
+    "requested_date": null,
+    "line_items": []
+  },
+  {
+    "id": "email_20",
+    "from": "Dave Kowalski <maintenance@cascadepulp.com>",
+    "subject": "Hazardous materials documentation request",
+    "body": "Hello,\n\nWe need the SDS and hazardous shipping compliance sheets for your industrial cleaning solvents. Please email them when convenient.\n\nDave Kowalski\nCascade Paper & Pulp",
+    "customer": "Cascade Paper & Pulp",
+    "intent": "other",
+    "secondary_intents": [],
+    "urgency": "low",
+    "confidence": 0.96,
+    "requested_date": null,
+    "line_items": []
+  },
+  {
+    "id": "email_21",
+    "from": "Linda Zhang <estimating@ironcladmech.com>",
+    "subject": "Exchange: Return butterfly valve and order ball valve",
+    "body": "Hi Desk,\n\nWe need to return 1 incorrect butterfly valve from ORD-2026-1230. In exchange, please place an immediate order for 1 unit of MS-VLV-0100.\n\nLinda Zhang\nIronclad Mechanical",
+    "customer": "Ironclad Mechanical",
+    "intent": "order",
+    "secondary_intents": [
+      "return"
+    ],
+    "urgency": "medium",
+    "confidence": 0.91,
+    "requested_date": null,
+    "line_items": [
+      {
+        "sku": "MS-VLV-0100",
+        "product_description": "High-Pressure Ball Valve",
+        "quantity": 1,
+        "unit": "units"
+      }
+    ]
+  },
+  {
+    "id": "email_22",
+    "from": "Tom Bradley <warehouse@redwoodpower.com>",
+    "subject": "Status check on pending backorder",
+    "body": "Good morning,\n\nDo we have an estimated shipment date for our backordered metering pump on ORD-2026-1055?\n\nTom Bradley\nRedwood Power & Water",
+    "customer": "Redwood Power & Water",
+    "intent": "status",
+    "secondary_intents": [],
+    "urgency": "low",
+    "confidence": 0.97,
+    "requested_date": null,
+    "line_items": []
+  },
+  {
+    "id": "email_23",
+    "from": "Emily Davis <buyers@greatlakesfab.com>",
+    "subject": "RMA request for unopened gaskets",
+    "body": "Hello Support,\n\nWe would like to return 5 unopened boxes of spiral wound gaskets under the 2025 return policy (within 45 days). Please provide RMA number.\n\nEmily Davis\nGreat Lakes Fabrication",
+    "customer": "Great Lakes Fabrication",
+    "intent": "return",
+    "secondary_intents": [],
+    "urgency": "low",
+    "confidence": 0.96,
+    "requested_date": null,
+    "line_items": [
+      {
+        "sku": null,
+        "product_description": "spiral wound gaskets unopened boxes",
+        "quantity": 5,
+        "unit": "boxes"
+      }
+    ]
+  },
+  {
+    "id": "email_24",
+    "from": "Carlos Mendez <spares@gulfcoastrefining.com>",
+    "subject": "Safety harness purchase",
+    "body": "Desk,\n\nPlease process an order for 8 units of full body fall protection harnesses (ANSI Z359.11 compliant) and 12 pairs of cut-resistant gloves. Need by 2026-11-28.\n\nCarlos Mendez\nGulf Coast Refining Inc",
+    "customer": "Gulf Coast Refining Inc",
+    "intent": "order",
+    "secondary_intents": [],
+    "urgency": "medium",
+    "confidence": 0.92,
+    "requested_date": "2026-11-28",
+    "line_items": [
+      {
+        "sku": null,
+        "product_description": "full body fall protection harnesses ANSI Z359.11",
+        "quantity": 8,
+        "unit": "units"
+      },
+      {
+        "sku": null,
+        "product_description": "cut-resistant gloves",
+        "quantity": 12,
+        "unit": "pairs"
+      }
+    ]
+  },
+  {
+    "id": "email_25",
+    "from": "Fiona Gallagher <supplies@highlandmarine.com>",
+    "subject": "Incorrect pressure rating delivered on ORD-2026-1380",
+    "body": "Urgent attention:\n\nWe ordered Class 300 flanges, but the crates delivered today contain Class 150 stampings. This is a severe safety hazard for marine fuel lines. Contact me immediately.\n\nFiona Gallagher\nHighland Marine Services",
+    "customer": "Highland Marine Services",
+    "intent": "complaint",
+    "secondary_intents": [],
+    "urgency": "critical",
+    "confidence": 0.95,
+    "requested_date": null,
+    "line_items": []
+  },
+  {
+    "id": "email_26",
+    "from": "Kevin O'Connor <logistics@summitmining.com>",
+    "subject": "Urgent re-order of pipe fittings",
+    "body": "Please rush 25 units of SKU MS-FLG-0850 to Summit Mine site #2. We need delivery no later than 2026-11-10.\n\nKevin O'Connor\nSummit Mining Operations",
+    "customer": "Summit Mining Operations",
+    "intent": "order",
+    "secondary_intents": [],
+    "urgency": "high",
+    "confidence": 0.95,
+    "requested_date": "2026-11-10",
+    "line_items": [
+      {
+        "sku": "MS-FLG-0850",
+        "product_description": "Pipe Flange / Fitting",
+        "quantity": 25,
+        "unit": "units"
+      }
+    ]
+  },
+  {
+    "id": "email_27",
+    "from": "Patricia Wright <purchasing@metrowastewater.gov>",
+    "subject": "Check order ORD-2026-1490 status",
+    "body": "Hello Desk,\n\nCan you confirm if order ORD-2026-1490 for the diaphragm metering pump has shipped yet?\n\nPatricia Wright\nMetro Wastewater Authority",
+    "customer": "Metro Wastewater Authority",
+    "intent": "status",
+    "secondary_intents": [],
+    "urgency": "low",
+    "confidence": 0.97,
+    "requested_date": null,
+    "line_items": []
+  },
+  {
+    "id": "email_28",
+    "from": "Greg Larson <parts@zenithaero.com>",
+    "subject": "Thermometer purchase and status on ORD-2026-1310",
+    "body": "Desk,\n\nFirst, please enter an order for 6 units of 3-inch dial bimetal industrial thermometers (0-300 deg F). Deliver by 2026-12-05.\nAlso, what is the carrier tracking for ORD-2026-1310?\n\nGreg Larson\nZenith Aerospace Ground",
+    "customer": "Zenith Aerospace Ground",
+    "intent": "order",
+    "secondary_intents": [
+      "status"
+    ],
+    "urgency": "medium",
+    "confidence": 0.92,
+    "requested_date": "2026-12-05",
+    "line_items": [
+      {
+        "sku": null,
+        "product_description": "3-inch dial bimetal industrial thermometers (0-300 deg F)",
+        "quantity": 6,
+        "unit": "units"
+      }
+    ]
+  },
+  {
+    "id": "email_29",
+    "from": "Alicia Morales <orders@northernheavy.com>",
+    "subject": "Defective level transmitter received",
+    "body": "Dear Desk,\n\nThe ultrasonic level transmitter from ORD-2026-1290 has an internal circuit fault and fails loop calibration. We require a technician contact or replacement unit.\n\nAlicia Morales\nNorthern Heavy Industries",
+    "customer": "Northern Heavy Industries",
+    "intent": "complaint",
+    "secondary_intents": [],
+    "urgency": "high",
+    "confidence": 0.94,
+    "requested_date": null,
+    "line_items": []
+  },
+  {
+    "id": "email_30",
+    "from": "John Miller <purchasing@apexind.com>",
+    "subject": "Holiday warehouse schedule and dispatch cutoffs",
+    "body": "Hello Desk,\n\nCould you send over the upcoming holiday closure schedule and final freight dispatch cutoff dates for December?\n\nJohn Miller\nApex Industrial Corp",
+    "customer": "Apex Industrial Corp",
+    "intent": "other",
+    "secondary_intents": [],
+    "urgency": "low",
+    "confidence": 0.96,
+    "requested_date": null,
+    "line_items": []
+  }
+]

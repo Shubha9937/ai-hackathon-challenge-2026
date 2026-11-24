@@ -1,0 +1,112 @@
+[
+  {
+    "order_id": "ORD-2026-1024",
+    "customer": "Northern Heavy Industries",
+    "sku": "MS-GSK-1180",
+    "product_name": "Expanded PTFE Joint Sealant Ribbon",
+    "quantity": 5,
+    "catalog_price": 71.7,
+    "billed_price": 50.19,
+    "difference": -21.51,
+    "reason": "Planted pricing discrepancy between catalog.csv and orders.db for Challenge 4 audit"
+  },
+  {
+    "order_id": "ORD-2026-1122",
+    "customer": "Blue Ridge Chemical Co",
+    "sku": "MS-FLG-1020",
+    "product_name": "Threaded Pipe Tee 8\"",
+    "quantity": 15,
+    "catalog_price": 26.97,
+    "billed_price": 37.76,
+    "difference": 10.79,
+    "reason": "Planted pricing discrepancy between catalog.csv and orders.db for Challenge 4 audit"
+  },
+  {
+    "order_id": "ORD-2026-1149",
+    "customer": "Great Lakes Fabrication",
+    "sku": "MS-PMP-0540",
+    "product_name": "Air-Operated Diaphragm Pump 1\"",
+    "quantity": 9,
+    "catalog_price": 573.16,
+    "billed_price": 802.42,
+    "difference": 229.26,
+    "reason": "Planted pricing discrepancy between catalog.csv and orders.db for Challenge 4 audit"
+  },
+  {
+    "order_id": "ORD-2026-1182",
+    "customer": "Ironclad Mechanical",
+    "sku": "MS-PIP-0720",
+    "product_name": "Galvanized Structural Pipe 6\" x 21ft",
+    "quantity": 15,
+    "catalog_price": 77.39,
+    "billed_price": 96.74,
+    "difference": 19.35,
+    "reason": "Planted pricing discrepancy between catalog.csv and orders.db for Challenge 4 audit"
+  },
+  {
+    "order_id": "ORD-2026-1209",
+    "customer": "Cascade Paper & Pulp",
+    "sku": "MS-SAF-1870",
+    "product_name": "High-Visibility Class 3 Parka",
+    "quantity": 8,
+    "catalog_price": 175.92,
+    "billed_price": 219.9,
+    "difference": 43.98,
+    "reason": "Planted pricing discrepancy between catalog.csv and orders.db for Challenge 4 audit"
+  },
+  {
+    "order_id": "ORD-2026-1233",
+    "customer": "Great Lakes Fabrication",
+    "sku": "MS-SAF-1900",
+    "product_name": "Full Body Fall Protection Harness",
+    "quantity": 19,
+    "catalog_price": 213.26,
+    "billed_price": 266.57,
+    "difference": 53.31,
+    "reason": "Planted pricing discrepancy between catalog.csv and orders.db for Challenge 4 audit"
+  },
+  {
+    "order_id": "ORD-2026-1258",
+    "customer": "Great Lakes Fabrication",
+    "sku": "MS-SAF-2010",
+    "product_name": "Chemical Splash Safety Goggles (10pk)",
+    "quantity": 1,
+    "catalog_price": 90.92,
+    "billed_price": 113.65,
+    "difference": 22.73,
+    "reason": "Planted pricing discrepancy between catalog.csv and orders.db for Challenge 4 audit"
+  },
+  {
+    "order_id": "ORD-2026-1259",
+    "customer": "Pinnacle Manufacturing Ltd",
+    "sku": "MS-VLV-0290",
+    "product_name": "Needle Valve 1-1/2\"",
+    "quantity": 19,
+    "catalog_price": 144.65,
+    "billed_price": 108.49,
+    "difference": -36.16,
+    "reason": "Planted pricing discrepancy between catalog.csv and orders.db for Challenge 4 audit"
+  },
+  {
+    "order_id": "ORD-2026-1352",
+    "customer": "Zenith Aerospace Ground",
+    "sku": "MS-FAS-1370",
+    "product_name": "All-Thread Stud Rod (5ct) 1-1/2\"",
+    "quantity": 4,
+    "catalog_price": 66.02,
+    "billed_price": 89.13,
+    "difference": 23.11,
+    "reason": "Planted pricing discrepancy between catalog.csv and orders.db for Challenge 4 audit"
+  },
+  {
+    "order_id": "ORD-2026-1357",
+    "customer": "Titan Pipeline Solutions",
+    "sku": "MS-PIP-0750",
+    "product_name": "Seamless Carbon Steel Pipe 1/2\" x 20ft",
+    "quantity": 13,
+    "catalog_price": 75.62,
+    "billed_price": 56.72,
+    "difference": -18.9,
+    "reason": "Planted pricing discrepancy between catalog.csv and orders.db for Challenge 4 audit"
+  }
+]

@@ -1,0 +1,245 @@
+# AI Hackathon 2026 – Desk
+
+An agentic AI engineering project implementing **Desk**, an intelligent customer operations assistant for **Meridian Supply Co.**, a premier B2B industrial distributor of valves, pumps, piping, flanges, gaskets, hardware, instrumentation, and plant safety gear.
+
+This repository implements the foundational architecture and **Challenges 1, 2, and 3** of the *Agentic AI Engineering: 15 Progressive Coding Challenges*. The system is engineered to be clean, modular, and extensible, providing a solid foundation for future challenges (4–15) without restructuring existing core components.
+
+---
+
+## Architecture Overview
+
+Desk utilizes a decoupled model abstraction layer that isolates provider-specific SDK mechanics from challenge business logic.
+
+```
+ai-hackathon-2026/
+├── config/
+│   ├── __init__.py
+│   └── settings.py              # Environment configuration & cost calculations
+│
+├── models/
+│   ├── __init__.py              # Factory: get_client(provider)
+│   ├── base_client.py           # BaseModelClient, ChatMessage, ModelResponse, TokenUsage
+│   ├── gpt_client.py            # OpenAI SDK with custom endpoint & Responses API
+│   └── claude_client.py         # AnthropicFoundry SDK with custom endpoint & Messages API
+│
+├── challenges/
+│   ├── __init__.py
+│   ├── ch01_one_call/
+│   │   ├── __init__.py
+│   │   └── desk.py              # CLI single-turn Q&A, latency, telemetry, retry
+│   │
+│   ├── ch02_conversation/
+│   │   ├── __init__.py
+│   │   ├── chat.py              # Interactive streaming REPL, slash commands
+│   │   └── session_manager.py   # JSON persistence & sliding window (pinned system prompt)
+│   │
+│   └── ch03_structured_outputs/
+│       ├── __init__.py
+│       ├── schemas.py           # Pydantic OrderRequest schema & multi-intent rules
+│       ├── extractor.py         # Email extraction engine & JSON parsing
+│       ├── validator.py         # Schema validator with 2-attempt repair & needs_review routing
+│       └── batch_processor.py   # Batch processing across 30 emails & field accuracy evaluation
+│
+├── data/
+│   ├── catalog.csv              # 200 industrial supply items (MS-XXX-YYYY SKU format)
+│   ├── orders.db                # SQLite database with 500 orders and 10 planted mismatches
+│   ├── mismatches_key.json      # Evaluation key for planted mismatches (isolated from runtime)
+│   ├── policies/                # 12 Markdown policies with tables & contradictory rules
+│   └── emails/                  # 30 customer emails and ground_truth.json
+│
+├── sessions/                    # Saved JSON conversation sessions
+├── outputs/
+│   ├── ch03/                    # extracted_orders.jsonl & evaluation_report.json
+│   └── needs_review/            # Failed/unresolved extractions routed for human review
+│
+├── tests/                       # Pytest test suite (27 automated tests)
+│   ├── test_models.py
+│   ├── test_ch01.py
+│   ├── test_ch02.py
+│   └── test_ch03.py
+│
+├── docs/                        # Architecture & reference documentation
+├── scripts/
+│   └── generate_seed_data.py    # Deterministic synthetic seed data generator
+├── .env.example
+├── .gitignore
+├── requirements.txt
+├── README.md
+└── NOTES.md
+```
+
+### Core Design Principles
+1. **Provider Isolation:** `BaseModelClient` defines unified methods (`generate`, `chat`, `stream`, `generate_structured`, `calculate_cost`). Provider-specific imports and calls remain strictly inside `models/gpt_client.py` and `models/claude_client.py`.
+2. **Explicit Capabilities:** Unsupported capabilities (e.g. unsupported structured output schemas) trigger explicit `UnsupportedCapabilityError` rather than silent degradation.
+3. **Resilience by Default:** Exponential backoff (1s, 2s, 4s) up to 3 attempts handles transient network drops (5xx, timeouts) and rate limits (429).
+4. **Context Window Safety:** Sliding window trims older messages while **strictly pinning the system prompt** and guaranteeing valid turn sequence.
+5. **Human-in-the-Loop Routing:** Challenge 3 allows up to 2 repair attempts with targeted error feedback before escalating unfixable records to `outputs/needs_review/`.
+
+---
+
+## Prerequisites
+
+- **Linux / Ubuntu** (20.04 LTS or 22.04 LTS recommended)
+- **Python 3.10+**
+- **SQLite 3**
+
+---
+
+## Setup Instructions
+
+### 1. Clone & Enter Project Directory
+```bash
+cd /home/sp/ai-hackathon-2026
+```
+
+### 2. Virtual Environment Setup
+Create and activate a virtual environment:
+```bash
+python3 -m venv venv
+source venv/bin/activate
+```
+
+### 3. Install Dependencies
+```bash
+pip install -r requirements.txt
+```
+
+### 4. Environment Configuration
+Copy `.env.example` to `.env` and fill in your custom deployment credentials:
+```bash
+cp .env.example .env
+```
+
+Edit `.env`:
+```env
+# GPT Deployment (OpenAI SDK, Responses API)
+GPT_ENDPOINT=https://your-custom-gpt-endpoint.example.com/v1
+GPT_API_KEY=your_gpt_api_key_here
+GPT_MODEL=gpt-6.2-sol
+
+# Claude Deployment (AnthropicFoundry SDK, Messages API)
+CLAUDE_ENDPOINT=https://your-custom-claude-endpoint.example.com
+CLAUDE_API_KEY=your_claude_api_key_here
+CLAUDE_MODEL=claude-sonnet-5-5
+
+# Default Provider (gpt or claude)
+DEFAULT_PROVIDER=gpt
+
+# Configurable Pricing (USD per 1M tokens)
+GPT_INPUT_COST_PER_MTOK=2.50
+GPT_OUTPUT_COST_PER_MTOK=10.00
+CLAUDE_INPUT_COST_PER_MTOK=3.00
+CLAUDE_OUTPUT_COST_PER_MTOK=15.00
+
+# Operational Limits & Safety Controls
+MAX_CONTEXT_TOKENS=4000
+MAX_SESSION_TURNS=25
+BATCH_DELAY_SECONDS=0.5
+```
+
+*(Note: Unit and acceptance tests use mocked clients and do not require live API credentials).*
+
+---
+
+## Seed Data Generation
+
+The project includes deterministic seed data for Meridian Supply Co. To regenerate:
+```bash
+python scripts/generate_seed_data.py
+```
+This generates:
+- `data/catalog.csv`: 200 catalog products across 8 categories with `MS-XXX-YYYY` SKUs.
+- `data/orders.db`: SQLite database containing 500 synthetic orders with exactly 10 planted pricing discrepancies against `catalog.csv`.
+- `data/mismatches_key.json`: Ground truth record of planted mismatches (isolated from Desk runtime).
+- `data/policies/`: 12 Markdown policies with tables and contradictory terms (`returns_policy_2024.md` vs `returns_policy_2025.md`).
+- `data/emails/`: 30 customer emails and `ground_truth.json` for accuracy evaluation.
+
+---
+
+## Executing the Challenges
+
+### Challenge 1 – One Call (Single Q&A)
+Ask Desk a single question using the default provider (`gpt`):
+```bash
+python -m challenges.ch01_one_call.desk ask "What is the capital of France?"
+```
+
+Ask Desk using the Claude deployment (`AnthropicFoundry`):
+```bash
+python -m challenges.ch01_one_call.desk ask --provider claude "What is the capital of France?"
+```
+
+Sample output:
+```text
+============================================================
+Desk Response:
+============================================================
+Paris is the capital of France.
+------------------------------------------------------------
+Provider:       gpt (Model: gpt-6.2-sol)
+Latency:        0.842 s
+Input Tokens:   142
+Output Tokens:  8
+Total Tokens:   150
+Estimated Cost: $0.000435
+============================================================
+```
+
+---
+
+### Challenge 2 – Conversation (Streaming & Sessions)
+Launch the interactive conversation REPL:
+```bash
+python -m challenges.ch02_conversation.chat
+```
+
+Options:
+- Use Claude: `python -m challenges.ch02_conversation.chat --provider claude`
+- Set custom turn cap: `python -m challenges.ch02_conversation.chat --max-turns 15`
+- Resume saved session: `python -m challenges.ch02_conversation.chat --session my_turnaround`
+
+Interactive Slash Commands:
+| Command | Description |
+| :--- | :--- |
+| `/reset` | Clear conversation history and reset token counters (pins system prompt) |
+| `/save <name>` | Save current session state to `sessions/<name>.json` |
+| `/load <name>` | Load a saved session from `sessions/<name>.json` |
+| `/stats` | Display running token count, turns, and cumulative estimated cost |
+| `/exit` or `/quit` | Exit the conversation REPL |
+
+---
+
+### Challenge 3 – Structured Outputs & Batch Processing
+Extract structured `OrderRequest` records from all 30 customer emails, execute the validation and repair loop, route unresolvable cases to `outputs/needs_review/`, and output evaluation metrics:
+```bash
+python -m challenges.ch03_structured_outputs.batch_processor
+```
+
+Command line arguments:
+- Specify provider: `--provider claude`
+- Set throttling delay in seconds (default 0.5s): `--delay 0.5`
+- Set max repair attempts (default 2): `--max-repairs 2`
+- Run evaluation against ground truth: `--evaluate`
+
+Outputs:
+- Valid extractions: `outputs/ch03/extracted_orders.jsonl`
+- Evaluation report: `outputs/ch03/evaluation_report.json`
+- Failed records requiring manual review: `outputs/needs_review/<email_id>_failed.json`
+
+---
+
+## Running Tests
+
+Execute the full Pytest suite:
+```bash
+python -m pytest tests/ -v
+```
+
+The test suite runs 27 comprehensive tests across all components without needing live API keys:
+- Model client configuration and missing variable validation.
+- OpenAI Responses API and AnthropicFoundry Messages API mock integrations.
+- Exponential backoff retry logic on rate limits (429) and transient errors (500, timeouts).
+- CLI commands and latency/cost tracking for Challenge 1.
+- Sliding window, system prompt pinning, and session persistence for Challenge 2.
+- Pydantic schema validation, SKU discipline, repair feedback loop, and needs_review escalation for Challenge 3.
+

@@ -1,0 +1,201 @@
+sku,name,category,unit_price,stock,specifications
+MS-VLV-0100,"High-Pressure Ball Valve 3/4""",Valves,90.88,145,"3/4"" ANSI 300, PTFE Seal, WCB Carbon Steel Body"
+MS-VLV-0110,"Industrial Gate Valve 1-1/2""",Valves,185.89,382,"1-1/2"" Flanged Class 150, Rising Stem, Cast Iron"
+MS-VLV-0120,"Check Valve 3/4""",Valves,185.04,461,"3/4"" Dual-Plate Wafer, SS316 Disc, EPDM Seal"
+MS-VLV-0130,"Butterfly Valve 8""",Valves,77.61,221,"8"" Lug Type, Lever Operated, Ductile Iron Body"
+MS-VLV-0140,"Needle Valve 1/2""",Valves,48.43,116,"1/2"" 6000 PSI Stainless Steel 316, NPT Female"
+MS-VLV-0150,"High-Pressure Ball Valve 1-1/2""",Valves,203.76,18,"1-1/2"" ANSI 300, PTFE Seal, WCB Carbon Steel Body"
+MS-VLV-0160,"Industrial Gate Valve 8""",Valves,177.6,337,"8"" Flanged Class 150, Rising Stem, Cast Iron"
+MS-VLV-0170,"Check Valve 8""",Valves,141.32,234,"8"" Dual-Plate Wafer, SS316 Disc, EPDM Seal"
+MS-VLV-0180,"Butterfly Valve 2""",Valves,182.37,8,"2"" Lug Type, Lever Operated, Ductile Iron Body"
+MS-VLV-0190,"Needle Valve 1""",Valves,125.29,179,"1"" 6000 PSI Stainless Steel 316, NPT Female"
+MS-VLV-0200,"High-Pressure Ball Valve 2""",Valves,121.54,495,"2"" ANSI 300, PTFE Seal, WCB Carbon Steel Body"
+MS-VLV-0210,"Industrial Gate Valve 3""",Valves,144.75,199,"3"" Flanged Class 150, Rising Stem, Cast Iron"
+MS-VLV-0220,"Check Valve 3/4""",Valves,131.03,181,"3/4"" Dual-Plate Wafer, SS316 Disc, EPDM Seal"
+MS-VLV-0230,"Butterfly Valve 2""",Valves,182.03,378,"2"" Lug Type, Lever Operated, Ductile Iron Body"
+MS-VLV-0240,"Needle Valve 6""",Valves,106.67,477,"6"" 6000 PSI Stainless Steel 316, NPT Female"
+MS-VLV-0250,"High-Pressure Ball Valve 4""",Valves,103.52,155,"4"" ANSI 300, PTFE Seal, WCB Carbon Steel Body"
+MS-VLV-0260,"Industrial Gate Valve 3""",Valves,306.3,365,"3"" Flanged Class 150, Rising Stem, Cast Iron"
+MS-VLV-0270,"Check Valve 3/4""",Valves,77.79,121,"3/4"" Dual-Plate Wafer, SS316 Disc, EPDM Seal"
+MS-VLV-0280,"Butterfly Valve 2""",Valves,207.86,442,"2"" Lug Type, Lever Operated, Ductile Iron Body"
+MS-VLV-0290,"Needle Valve 1-1/2""",Valves,144.65,199,"1-1/2"" 6000 PSI Stainless Steel 316, NPT Female"
+MS-VLV-0300,"High-Pressure Ball Valve 2""",Valves,191.55,432,"2"" ANSI 300, PTFE Seal, WCB Carbon Steel Body"
+MS-VLV-0310,"Industrial Gate Valve 3""",Valves,165.3,186,"3"" Flanged Class 150, Rising Stem, Cast Iron"
+MS-VLV-0320,"Check Valve 1-1/2""",Valves,183.93,364,"1-1/2"" Dual-Plate Wafer, SS316 Disc, EPDM Seal"
+MS-VLV-0330,"Butterfly Valve 3/4""",Valves,153.32,92,"3/4"" Lug Type, Lever Operated, Ductile Iron Body"
+MS-VLV-0340,"Needle Valve 8""",Valves,128.85,88,"8"" 6000 PSI Stainless Steel 316, NPT Female"
+MS-PMP-0350,"Centrifugal Slurry Pump 6""",Pumps,2566.04,478,"Heavy duty 6"" discharge, high chrome impeller, 15HP motor"
+MS-PMP-0360,"Submersible Sump Pump 8""",Pumps,592.75,171,"8"" outlet, 304 Stainless casing, 2HP 230V"
+MS-PMP-0370,Chemical Metering Pump,Pumps,510.56,21,"Diaphragm style, PTFE liquid head, 4-20mA control, 0-20 GPH"
+MS-PMP-0380,"Rotary Gear Pump 3""",Pumps,873.03,38,"3"" ports, bronze gears, positive displacement, 50 GPM"
+MS-PMP-0390,"Air-Operated Diaphragm Pump 1-1/2""",Pumps,839.62,295,"1-1/2"" inlet/outlet, Polypropylene body, Santoprene diaphragms"
+MS-PMP-0400,"Centrifugal Slurry Pump 3""",Pumps,1965.46,260,"Heavy duty 3"" discharge, high chrome impeller, 15HP motor"
+MS-PMP-0410,"Submersible Sump Pump 4""",Pumps,1025.04,334,"4"" outlet, 304 Stainless casing, 2HP 230V"
+MS-PMP-0420,Chemical Metering Pump,Pumps,461.44,76,"Diaphragm style, PTFE liquid head, 4-20mA control, 0-20 GPH"
+MS-PMP-0430,"Rotary Gear Pump 1-1/2""",Pumps,1175.59,280,"1-1/2"" ports, bronze gears, positive displacement, 50 GPM"
+MS-PMP-0440,"Air-Operated Diaphragm Pump 2""",Pumps,743.27,224,"2"" inlet/outlet, Polypropylene body, Santoprene diaphragms"
+MS-PMP-0450,"Centrifugal Slurry Pump 4""",Pumps,2503.19,75,"Heavy duty 4"" discharge, high chrome impeller, 15HP motor"
+MS-PMP-0460,"Submersible Sump Pump 8""",Pumps,770.79,391,"8"" outlet, 304 Stainless casing, 2HP 230V"
+MS-PMP-0470,Chemical Metering Pump,Pumps,870.83,83,"Diaphragm style, PTFE liquid head, 4-20mA control, 0-20 GPH"
+MS-PMP-0480,"Rotary Gear Pump 1""",Pumps,1217.03,221,"1"" ports, bronze gears, positive displacement, 50 GPM"
+MS-PMP-0490,"Air-Operated Diaphragm Pump 3/4""",Pumps,533.17,310,"3/4"" inlet/outlet, Polypropylene body, Santoprene diaphragms"
+MS-PMP-0500,"Centrifugal Slurry Pump 6""",Pumps,3104.81,288,"Heavy duty 6"" discharge, high chrome impeller, 15HP motor"
+MS-PMP-0510,"Submersible Sump Pump 1/2""",Pumps,892.18,63,"1/2"" outlet, 304 Stainless casing, 2HP 230V"
+MS-PMP-0520,Chemical Metering Pump,Pumps,808.0,398,"Diaphragm style, PTFE liquid head, 4-20mA control, 0-20 GPH"
+MS-PMP-0530,"Rotary Gear Pump 3""",Pumps,618.17,227,"3"" ports, bronze gears, positive displacement, 50 GPM"
+MS-PMP-0540,"Air-Operated Diaphragm Pump 1""",Pumps,573.16,493,"1"" inlet/outlet, Polypropylene body, Santoprene diaphragms"
+MS-PMP-0550,"Centrifugal Slurry Pump 2""",Pumps,4698.8,395,"Heavy duty 2"" discharge, high chrome impeller, 15HP motor"
+MS-PMP-0560,"Submersible Sump Pump 1""",Pumps,779.99,59,"1"" outlet, 304 Stainless casing, 2HP 230V"
+MS-PMP-0570,Chemical Metering Pump,Pumps,859.75,264,"Diaphragm style, PTFE liquid head, 4-20mA control, 0-20 GPH"
+MS-PMP-0580,"Rotary Gear Pump 1-1/2""",Pumps,654.5,395,"1-1/2"" ports, bronze gears, positive displacement, 50 GPM"
+MS-PMP-0590,"Air-Operated Diaphragm Pump 1""",Pumps,622.84,403,"1"" inlet/outlet, Polypropylene body, Santoprene diaphragms"
+MS-PIP-0600,"Seamless Carbon Steel Pipe 8"" x 20ft",Pipes & Tubing,262.07,311,"Schedule 40 ASTM A106 Grade B, Plain Ends"
+MS-PIP-0610,"Stainless Steel Tubing 3"" x 10ft",Pipes & Tubing,113.29,62,"316L Seamless, 0.065 wall, bright annealed"
+MS-PIP-0620,"Galvanized Structural Pipe 3"" x 21ft",Pipes & Tubing,217.56,430,"Schedule 40 Hot-Dip Galvanized, Threaded Both Ends"
+MS-PIP-0630,"High-Density Polyethylene Pipe 2"" x 50ft",Pipes & Tubing,131.27,128,SDR 11 PE4710 200 PSI Working Pressure
+MS-PIP-0640,"Rigid PVC Schedule 80 Conduit 3/4"" x 10ft",Pipes & Tubing,31.0,253,"NEMA TC-2 rated, industrial chemical resistant"
+MS-PIP-0650,"Seamless Carbon Steel Pipe 3/4"" x 20ft",Pipes & Tubing,275.16,277,"Schedule 40 ASTM A106 Grade B, Plain Ends"
+MS-PIP-0660,"Stainless Steel Tubing 1"" x 10ft",Pipes & Tubing,59.26,248,"316L Seamless, 0.065 wall, bright annealed"
+MS-PIP-0670,"Galvanized Structural Pipe 8"" x 21ft",Pipes & Tubing,85.55,275,"Schedule 40 Hot-Dip Galvanized, Threaded Both Ends"
+MS-PIP-0680,"High-Density Polyethylene Pipe 4"" x 50ft",Pipes & Tubing,301.63,480,SDR 11 PE4710 200 PSI Working Pressure
+MS-PIP-0690,"Rigid PVC Schedule 80 Conduit 8"" x 10ft",Pipes & Tubing,77.87,358,"NEMA TC-2 rated, industrial chemical resistant"
+MS-PIP-0700,"Seamless Carbon Steel Pipe 1-1/2"" x 20ft",Pipes & Tubing,216.85,209,"Schedule 40 ASTM A106 Grade B, Plain Ends"
+MS-PIP-0710,"Stainless Steel Tubing 3"" x 10ft",Pipes & Tubing,105.72,269,"316L Seamless, 0.065 wall, bright annealed"
+MS-PIP-0720,"Galvanized Structural Pipe 6"" x 21ft",Pipes & Tubing,77.39,120,"Schedule 40 Hot-Dip Galvanized, Threaded Both Ends"
+MS-PIP-0730,"High-Density Polyethylene Pipe 3/4"" x 50ft",Pipes & Tubing,154.45,306,SDR 11 PE4710 200 PSI Working Pressure
+MS-PIP-0740,"Rigid PVC Schedule 80 Conduit 8"" x 10ft",Pipes & Tubing,41.11,117,"NEMA TC-2 rated, industrial chemical resistant"
+MS-PIP-0750,"Seamless Carbon Steel Pipe 1/2"" x 20ft",Pipes & Tubing,75.62,328,"Schedule 40 ASTM A106 Grade B, Plain Ends"
+MS-PIP-0760,"Stainless Steel Tubing 1/2"" x 10ft",Pipes & Tubing,74.34,468,"316L Seamless, 0.065 wall, bright annealed"
+MS-PIP-0770,"Galvanized Structural Pipe 1/2"" x 21ft",Pipes & Tubing,214.03,41,"Schedule 40 Hot-Dip Galvanized, Threaded Both Ends"
+MS-PIP-0780,"High-Density Polyethylene Pipe 8"" x 50ft",Pipes & Tubing,130.93,347,SDR 11 PE4710 200 PSI Working Pressure
+MS-PIP-0790,"Rigid PVC Schedule 80 Conduit 6"" x 10ft",Pipes & Tubing,40.0,72,"NEMA TC-2 rated, industrial chemical resistant"
+MS-PIP-0800,"Seamless Carbon Steel Pipe 6"" x 20ft",Pipes & Tubing,113.46,247,"Schedule 40 ASTM A106 Grade B, Plain Ends"
+MS-PIP-0810,"Stainless Steel Tubing 4"" x 10ft",Pipes & Tubing,68.56,54,"316L Seamless, 0.065 wall, bright annealed"
+MS-PIP-0820,"Galvanized Structural Pipe 4"" x 21ft",Pipes & Tubing,120.55,215,"Schedule 40 Hot-Dip Galvanized, Threaded Both Ends"
+MS-PIP-0830,"High-Density Polyethylene Pipe 6"" x 50ft",Pipes & Tubing,278.0,32,SDR 11 PE4710 200 PSI Working Pressure
+MS-PIP-0840,"Rigid PVC Schedule 80 Conduit 3/4"" x 10ft",Pipes & Tubing,29.24,377,"NEMA TC-2 rated, industrial chemical resistant"
+MS-FLG-0850,"Weld Neck Flange 3""",Fittings & Flanges,122.47,60,"Class 300 Raised Face, ASTM A105 Forged Carbon Steel"
+MS-FLG-0860,"Slip-On Flange 1-1/2""",Fittings & Flanges,45.63,279,"Class 150 Flat Face, 316 Stainless Steel"
+MS-FLG-0870,"Threaded Pipe Tee 6""",Fittings & Flanges,25.99,98,Class 3000 Forged Carbon Steel NPT Female
+MS-FLG-0880,"90 Degree Long Radius Elbow 2""",Fittings & Flanges,55.77,452,Schedule 40 Butt-Weld ASTM A234 WPB
+MS-FLG-0890,"Concentric Reducer 3/4""",Fittings & Flanges,62.67,446,Schedule 80 to 40 Butt-Weld Carbon Steel
+MS-FLG-0900,"Weld Neck Flange 8""",Fittings & Flanges,43.06,338,"Class 300 Raised Face, ASTM A105 Forged Carbon Steel"
+MS-FLG-0910,"Slip-On Flange 8""",Fittings & Flanges,104.91,52,"Class 150 Flat Face, 316 Stainless Steel"
+MS-FLG-0920,"Threaded Pipe Tee 1-1/2""",Fittings & Flanges,27.48,253,Class 3000 Forged Carbon Steel NPT Female
+MS-FLG-0930,"90 Degree Long Radius Elbow 6""",Fittings & Flanges,37.6,210,Schedule 40 Butt-Weld ASTM A234 WPB
+MS-FLG-0940,"Concentric Reducer 1/2""",Fittings & Flanges,38.99,6,Schedule 80 to 40 Butt-Weld Carbon Steel
+MS-FLG-0950,"Weld Neck Flange 4""",Fittings & Flanges,61.97,406,"Class 300 Raised Face, ASTM A105 Forged Carbon Steel"
+MS-FLG-0960,"Slip-On Flange 6""",Fittings & Flanges,54.24,361,"Class 150 Flat Face, 316 Stainless Steel"
+MS-FLG-0970,"Threaded Pipe Tee 8""",Fittings & Flanges,55.73,254,Class 3000 Forged Carbon Steel NPT Female
+MS-FLG-0980,"90 Degree Long Radius Elbow 1""",Fittings & Flanges,35.86,116,Schedule 40 Butt-Weld ASTM A234 WPB
+MS-FLG-0990,"Concentric Reducer 1/2""",Fittings & Flanges,74.23,282,Schedule 80 to 40 Butt-Weld Carbon Steel
+MS-FLG-1000,"Weld Neck Flange 1/2""",Fittings & Flanges,116.52,34,"Class 300 Raised Face, ASTM A105 Forged Carbon Steel"
+MS-FLG-1010,"Slip-On Flange 1/2""",Fittings & Flanges,81.74,262,"Class 150 Flat Face, 316 Stainless Steel"
+MS-FLG-1020,"Threaded Pipe Tee 8""",Fittings & Flanges,26.97,496,Class 3000 Forged Carbon Steel NPT Female
+MS-FLG-1030,"90 Degree Long Radius Elbow 8""",Fittings & Flanges,27.85,100,Schedule 40 Butt-Weld ASTM A234 WPB
+MS-FLG-1040,"Concentric Reducer 3/4""",Fittings & Flanges,75.58,350,Schedule 80 to 40 Butt-Weld Carbon Steel
+MS-FLG-1050,"Weld Neck Flange 1-1/2""",Fittings & Flanges,77.63,487,"Class 300 Raised Face, ASTM A105 Forged Carbon Steel"
+MS-FLG-1060,"Slip-On Flange 1-1/2""",Fittings & Flanges,81.26,25,"Class 150 Flat Face, 316 Stainless Steel"
+MS-FLG-1070,"Threaded Pipe Tee 3/4""",Fittings & Flanges,41.9,303,Class 3000 Forged Carbon Steel NPT Female
+MS-FLG-1080,"90 Degree Long Radius Elbow 8""",Fittings & Flanges,45.09,138,Schedule 40 Butt-Weld ASTM A234 WPB
+MS-FLG-1090,"Concentric Reducer 1-1/2""",Fittings & Flanges,81.93,165,Schedule 80 to 40 Butt-Weld Carbon Steel
+MS-GSK-1100,"Spiral Wound Gasket 1-1/2""",Gaskets & Seals,21.56,72,Class 300 SS304/Graphite with Carbon Steel Outer Ring
+MS-GSK-1110,"Full Face Neoprene Gasket 2""",Gaskets & Seals,18.97,480,"1/8 inch thickness, 60 Durometer, Class 150 drilling"
+MS-GSK-1120,Viton O-Ring Pack (10ct),Gaskets & Seals,15.47,323,"75 Durometer Black Fluorocarbon, Chemical and Heat Resistant"
+MS-GSK-1130,Expanded PTFE Joint Sealant Ribbon,Gaskets & Seals,39.4,114,"1/2 inch x 15ft self-adhesive backing, universal seal"
+MS-GSK-1140,"Ring Joint Metal Gasket R-8""",Gaskets & Seals,40.18,482,"Octagonal Soft Iron, ASME B16.20 for high pressure flanges"
+MS-GSK-1150,"Spiral Wound Gasket 3""",Gaskets & Seals,43.71,455,Class 300 SS304/Graphite with Carbon Steel Outer Ring
+MS-GSK-1160,"Full Face Neoprene Gasket 1-1/2""",Gaskets & Seals,16.87,85,"1/8 inch thickness, 60 Durometer, Class 150 drilling"
+MS-GSK-1170,Viton O-Ring Pack (10ct),Gaskets & Seals,56.69,365,"75 Durometer Black Fluorocarbon, Chemical and Heat Resistant"
+MS-GSK-1180,Expanded PTFE Joint Sealant Ribbon,Gaskets & Seals,71.7,418,"1/2 inch x 15ft self-adhesive backing, universal seal"
+MS-GSK-1190,"Ring Joint Metal Gasket R-8""",Gaskets & Seals,24.48,423,"Octagonal Soft Iron, ASME B16.20 for high pressure flanges"
+MS-GSK-1200,"Spiral Wound Gasket 8""",Gaskets & Seals,22.78,344,Class 300 SS304/Graphite with Carbon Steel Outer Ring
+MS-GSK-1210,"Full Face Neoprene Gasket 3/4""",Gaskets & Seals,30.53,73,"1/8 inch thickness, 60 Durometer, Class 150 drilling"
+MS-GSK-1220,Viton O-Ring Pack (10ct),Gaskets & Seals,20.77,59,"75 Durometer Black Fluorocarbon, Chemical and Heat Resistant"
+MS-GSK-1230,Expanded PTFE Joint Sealant Ribbon,Gaskets & Seals,44.33,149,"1/2 inch x 15ft self-adhesive backing, universal seal"
+MS-GSK-1240,"Ring Joint Metal Gasket R-1-1/2""",Gaskets & Seals,67.77,109,"Octagonal Soft Iron, ASME B16.20 for high pressure flanges"
+MS-GSK-1250,"Spiral Wound Gasket 2""",Gaskets & Seals,30.19,133,Class 300 SS304/Graphite with Carbon Steel Outer Ring
+MS-GSK-1260,"Full Face Neoprene Gasket 1/2""",Gaskets & Seals,10.22,221,"1/8 inch thickness, 60 Durometer, Class 150 drilling"
+MS-GSK-1270,Viton O-Ring Pack (10ct),Gaskets & Seals,17.2,175,"75 Durometer Black Fluorocarbon, Chemical and Heat Resistant"
+MS-GSK-1280,Expanded PTFE Joint Sealant Ribbon,Gaskets & Seals,73.23,139,"1/2 inch x 15ft self-adhesive backing, universal seal"
+MS-GSK-1290,"Ring Joint Metal Gasket R-1""",Gaskets & Seals,69.22,287,"Octagonal Soft Iron, ASME B16.20 for high pressure flanges"
+MS-GSK-1300,"Spiral Wound Gasket 4""",Gaskets & Seals,32.19,62,Class 300 SS304/Graphite with Carbon Steel Outer Ring
+MS-GSK-1310,"Full Face Neoprene Gasket 3/4""",Gaskets & Seals,30.68,358,"1/8 inch thickness, 60 Durometer, Class 150 drilling"
+MS-GSK-1320,Viton O-Ring Pack (10ct),Gaskets & Seals,42.28,432,"75 Durometer Black Fluorocarbon, Chemical and Heat Resistant"
+MS-GSK-1330,Expanded PTFE Joint Sealant Ribbon,Gaskets & Seals,69.95,80,"1/2 inch x 15ft self-adhesive backing, universal seal"
+MS-GSK-1340,"Ring Joint Metal Gasket R-4""",Gaskets & Seals,31.77,162,"Octagonal Soft Iron, ASME B16.20 for high pressure flanges"
+MS-FAS-1350,"Heavy Hex Bolt Pack (25ct) 3""",Fasteners & Hardware,111.41,412,ASTM A193 Grade B7 Alloy Steel with 2H Hex Nuts
+MS-FAS-1360,"Stainless Hex Cap Screw (50ct) 1/2""",Fasteners & Hardware,102.92,112,"316 Stainless Steel, Fully Threaded, 1/2-13 x 2-1/2"
+MS-FAS-1370,"All-Thread Stud Rod (5ct) 1-1/2""",Fasteners & Hardware,66.02,186,"B7 Alloy Steel, Cadmium Plated, 3/4-10 x 12 inches"
+MS-FAS-1380,"Structural Washer Pack (100ct) 8""",Fasteners & Hardware,50.71,213,ASTM F436 Hardened Steel Round Flat Washers
+MS-FAS-1390,"U-Bolt with Hex Nuts 1""",Fasteners & Hardware,39.77,126,Hot-Dip Galvanized Carbon Steel for nominal pipe support
+MS-FAS-1400,"Heavy Hex Bolt Pack (25ct) 1""",Fasteners & Hardware,117.98,420,ASTM A193 Grade B7 Alloy Steel with 2H Hex Nuts
+MS-FAS-1410,"Stainless Hex Cap Screw (50ct) 1""",Fasteners & Hardware,101.7,17,"316 Stainless Steel, Fully Threaded, 1/2-13 x 2-1/2"
+MS-FAS-1420,"All-Thread Stud Rod (5ct) 1""",Fasteners & Hardware,69.98,175,"B7 Alloy Steel, Cadmium Plated, 3/4-10 x 12 inches"
+MS-FAS-1430,"Structural Washer Pack (100ct) 4""",Fasteners & Hardware,47.68,447,ASTM F436 Hardened Steel Round Flat Washers
+MS-FAS-1440,"U-Bolt with Hex Nuts 1-1/2""",Fasteners & Hardware,20.0,408,Hot-Dip Galvanized Carbon Steel for nominal pipe support
+MS-FAS-1450,"Heavy Hex Bolt Pack (25ct) 3/4""",Fasteners & Hardware,67.52,24,ASTM A193 Grade B7 Alloy Steel with 2H Hex Nuts
+MS-FAS-1460,"Stainless Hex Cap Screw (50ct) 6""",Fasteners & Hardware,55.57,423,"316 Stainless Steel, Fully Threaded, 1/2-13 x 2-1/2"
+MS-FAS-1470,"All-Thread Stud Rod (5ct) 6""",Fasteners & Hardware,47.93,425,"B7 Alloy Steel, Cadmium Plated, 3/4-10 x 12 inches"
+MS-FAS-1480,"Structural Washer Pack (100ct) 1-1/2""",Fasteners & Hardware,26.25,342,ASTM F436 Hardened Steel Round Flat Washers
+MS-FAS-1490,"U-Bolt with Hex Nuts 1-1/2""",Fasteners & Hardware,23.95,147,Hot-Dip Galvanized Carbon Steel for nominal pipe support
+MS-FAS-1500,"Heavy Hex Bolt Pack (25ct) 3/4""",Fasteners & Hardware,117.19,147,ASTM A193 Grade B7 Alloy Steel with 2H Hex Nuts
+MS-FAS-1510,"Stainless Hex Cap Screw (50ct) 3""",Fasteners & Hardware,84.9,209,"316 Stainless Steel, Fully Threaded, 1/2-13 x 2-1/2"
+MS-FAS-1520,"All-Thread Stud Rod (5ct) 8""",Fasteners & Hardware,46.88,19,"B7 Alloy Steel, Cadmium Plated, 3/4-10 x 12 inches"
+MS-FAS-1530,"Structural Washer Pack (100ct) 3/4""",Fasteners & Hardware,50.45,138,ASTM F436 Hardened Steel Round Flat Washers
+MS-FAS-1540,"U-Bolt with Hex Nuts 1""",Fasteners & Hardware,29.42,140,Hot-Dip Galvanized Carbon Steel for nominal pipe support
+MS-FAS-1550,"Heavy Hex Bolt Pack (25ct) 1/2""",Fasteners & Hardware,44.21,227,ASTM A193 Grade B7 Alloy Steel with 2H Hex Nuts
+MS-FAS-1560,"Stainless Hex Cap Screw (50ct) 3""",Fasteners & Hardware,91.0,165,"316 Stainless Steel, Fully Threaded, 1/2-13 x 2-1/2"
+MS-FAS-1570,"All-Thread Stud Rod (5ct) 4""",Fasteners & Hardware,62.55,266,"B7 Alloy Steel, Cadmium Plated, 3/4-10 x 12 inches"
+MS-FAS-1580,"Structural Washer Pack (100ct) 3/4""",Fasteners & Hardware,32.25,300,ASTM F436 Hardened Steel Round Flat Washers
+MS-FAS-1590,"U-Bolt with Hex Nuts 1-1/2""",Fasteners & Hardware,19.64,367,Hot-Dip Galvanized Carbon Steel for nominal pipe support
+MS-SNS-1600,Differential Pressure Transmitter,Sensors & Gauges,421.23,478,"4-20mA HART protocol, 0-100 PSI range, LCD display"
+MS-SNS-1610,"Bimetal Industrial Thermometer 8""",Sensors & Gauges,103.38,486,"3-inch dial, 1/2 NPT back connection, 0-300 deg F"
+MS-SNS-1620,Vibration Sensor 4-20mA Output,Sensors & Gauges,278.34,40,"Top exit 2-pin connector, 0-1 in/sec RMS, dynamic monitoring"
+MS-SNS-1630,"Digital Pressure Gauge 3""",Sensors & Gauges,257.09,344,"0.25% Accuracy, SS wetted parts, 0-500 PSI battery powered"
+MS-SNS-1640,Ultrasonic Level Transmitter,Sensors & Gauges,738.67,158,"2-wire 24VDC loop powered, 26ft detection range, IP67"
+MS-SNS-1650,Differential Pressure Transmitter,Sensors & Gauges,645.78,214,"4-20mA HART protocol, 0-100 PSI range, LCD display"
+MS-SNS-1660,"Bimetal Industrial Thermometer 3""",Sensors & Gauges,79.2,156,"3-inch dial, 1/2 NPT back connection, 0-300 deg F"
+MS-SNS-1670,Vibration Sensor 4-20mA Output,Sensors & Gauges,214.37,220,"Top exit 2-pin connector, 0-1 in/sec RMS, dynamic monitoring"
+MS-SNS-1680,"Digital Pressure Gauge 4""",Sensors & Gauges,269.01,467,"0.25% Accuracy, SS wetted parts, 0-500 PSI battery powered"
+MS-SNS-1690,Ultrasonic Level Transmitter,Sensors & Gauges,682.38,159,"2-wire 24VDC loop powered, 26ft detection range, IP67"
+MS-SNS-1700,Differential Pressure Transmitter,Sensors & Gauges,819.99,5,"4-20mA HART protocol, 0-100 PSI range, LCD display"
+MS-SNS-1710,"Bimetal Industrial Thermometer 2""",Sensors & Gauges,69.39,225,"3-inch dial, 1/2 NPT back connection, 0-300 deg F"
+MS-SNS-1720,Vibration Sensor 4-20mA Output,Sensors & Gauges,305.55,231,"Top exit 2-pin connector, 0-1 in/sec RMS, dynamic monitoring"
+MS-SNS-1730,"Digital Pressure Gauge 1-1/2""",Sensors & Gauges,232.46,411,"0.25% Accuracy, SS wetted parts, 0-500 PSI battery powered"
+MS-SNS-1740,Ultrasonic Level Transmitter,Sensors & Gauges,705.78,150,"2-wire 24VDC loop powered, 26ft detection range, IP67"
+MS-SNS-1750,Differential Pressure Transmitter,Sensors & Gauges,904.61,322,"4-20mA HART protocol, 0-100 PSI range, LCD display"
+MS-SNS-1760,"Bimetal Industrial Thermometer 3""",Sensors & Gauges,52.94,492,"3-inch dial, 1/2 NPT back connection, 0-300 deg F"
+MS-SNS-1770,Vibration Sensor 4-20mA Output,Sensors & Gauges,361.65,120,"Top exit 2-pin connector, 0-1 in/sec RMS, dynamic monitoring"
+MS-SNS-1780,"Digital Pressure Gauge 1-1/2""",Sensors & Gauges,152.42,28,"0.25% Accuracy, SS wetted parts, 0-500 PSI battery powered"
+MS-SNS-1790,Ultrasonic Level Transmitter,Sensors & Gauges,881.33,317,"2-wire 24VDC loop powered, 26ft detection range, IP67"
+MS-SNS-1800,Differential Pressure Transmitter,Sensors & Gauges,752.45,458,"4-20mA HART protocol, 0-100 PSI range, LCD display"
+MS-SNS-1810,"Bimetal Industrial Thermometer 1-1/2""",Sensors & Gauges,106.06,201,"3-inch dial, 1/2 NPT back connection, 0-300 deg F"
+MS-SNS-1820,Vibration Sensor 4-20mA Output,Sensors & Gauges,287.91,80,"Top exit 2-pin connector, 0-1 in/sec RMS, dynamic monitoring"
+MS-SNS-1830,"Digital Pressure Gauge 1/2""",Sensors & Gauges,316.39,445,"0.25% Accuracy, SS wetted parts, 0-500 PSI battery powered"
+MS-SNS-1840,Ultrasonic Level Transmitter,Sensors & Gauges,770.35,117,"2-wire 24VDC loop powered, 26ft detection range, IP67"
+MS-SAF-1850,Full Body Fall Protection Harness,Safety & PPE,193.55,361,"3 D-Rings, Quick-connect buckles, ANSI Z359.11 compliant"
+MS-SAF-1860,Chemical Splash Safety Goggles (10pk),Safety & PPE,75.2,290,"Anti-fog indirect vent, ANSI Z87.1 D3 rated"
+MS-SAF-1870,High-Visibility Class 3 Parka,Safety & PPE,175.92,67,"Waterproof breathable shell, reflective striping, sizes L-3XL"
+MS-SAF-1880,Cut-Resistant Nitrile Coated Gloves (12pr),Safety & PPE,45.2,242,"ANSI Cut Level A4, sandy nitrile palm coating"
+MS-SAF-1890,Portable Multi-Gas Detector (4-Gas),Safety & PPE,973.58,309,"O2, LEL, CO, H2S sensors with audible/visual vibrating alarm"
+MS-SAF-1900,Full Body Fall Protection Harness,Safety & PPE,213.26,461,"3 D-Rings, Quick-connect buckles, ANSI Z359.11 compliant"
+MS-SAF-1910,Chemical Splash Safety Goggles (10pk),Safety & PPE,84.82,373,"Anti-fog indirect vent, ANSI Z87.1 D3 rated"
+MS-SAF-1920,High-Visibility Class 3 Parka,Safety & PPE,121.94,469,"Waterproof breathable shell, reflective striping, sizes L-3XL"
+MS-SAF-1930,Cut-Resistant Nitrile Coated Gloves (12pr),Safety & PPE,62.08,86,"ANSI Cut Level A4, sandy nitrile palm coating"
+MS-SAF-1940,Portable Multi-Gas Detector (4-Gas),Safety & PPE,688.54,389,"O2, LEL, CO, H2S sensors with audible/visual vibrating alarm"
+MS-SAF-1950,Full Body Fall Protection Harness,Safety & PPE,198.38,146,"3 D-Rings, Quick-connect buckles, ANSI Z359.11 compliant"
+MS-SAF-1960,Chemical Splash Safety Goggles (10pk),Safety & PPE,76.5,127,"Anti-fog indirect vent, ANSI Z87.1 D3 rated"
+MS-SAF-1970,High-Visibility Class 3 Parka,Safety & PPE,123.39,370,"Waterproof breathable shell, reflective striping, sizes L-3XL"
+MS-SAF-1980,Cut-Resistant Nitrile Coated Gloves (12pr),Safety & PPE,50.66,176,"ANSI Cut Level A4, sandy nitrile palm coating"
+MS-SAF-1990,Portable Multi-Gas Detector (4-Gas),Safety & PPE,923.3,46,"O2, LEL, CO, H2S sensors with audible/visual vibrating alarm"
+MS-SAF-2000,Full Body Fall Protection Harness,Safety & PPE,105.36,201,"3 D-Rings, Quick-connect buckles, ANSI Z359.11 compliant"
+MS-SAF-2010,Chemical Splash Safety Goggles (10pk),Safety & PPE,90.92,37,"Anti-fog indirect vent, ANSI Z87.1 D3 rated"
+MS-SAF-2020,High-Visibility Class 3 Parka,Safety & PPE,119.84,282,"Waterproof breathable shell, reflective striping, sizes L-3XL"
+MS-SAF-2030,Cut-Resistant Nitrile Coated Gloves (12pr),Safety & PPE,60.45,110,"ANSI Cut Level A4, sandy nitrile palm coating"
+MS-SAF-2040,Portable Multi-Gas Detector (4-Gas),Safety & PPE,656.42,399,"O2, LEL, CO, H2S sensors with audible/visual vibrating alarm"
+MS-SAF-2050,Full Body Fall Protection Harness,Safety & PPE,200.66,396,"3 D-Rings, Quick-connect buckles, ANSI Z359.11 compliant"
+MS-SAF-2060,Chemical Splash Safety Goggles (10pk),Safety & PPE,76.0,487,"Anti-fog indirect vent, ANSI Z87.1 D3 rated"
+MS-SAF-2070,High-Visibility Class 3 Parka,Safety & PPE,107.85,204,"Waterproof breathable shell, reflective striping, sizes L-3XL"
+MS-SAF-2080,Cut-Resistant Nitrile Coated Gloves (12pr),Safety & PPE,67.06,381,"ANSI Cut Level A4, sandy nitrile palm coating"
+MS-SAF-2090,Portable Multi-Gas Detector (4-Gas),Safety & PPE,873.93,464,"O2, LEL, CO, H2S sensors with audible/visual vibrating alarm"

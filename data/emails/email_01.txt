@@ -1,0 +1,10 @@
+From: John Miller <purchasing@apexind.com>
+Subject: Purchase Order - Valves
+
+Hello Desk team,
+
+Please process an order for 10 units of SKU MS-VLV-0100. We need these delivered by next Friday (2026-10-15). Standard delivery to our main plant dock.
+
+Thank you,
+John Miller
+Apex Industrial Corp
