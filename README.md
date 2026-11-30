@@ -66,6 +66,7 @@ ai-hackathon-2026/
 │   └── test_ch04.py
 │
 ├── docs/                        # Architecture & reference documentation
+│   └── WALKTHROUGH.md           # Comprehensive handbook & step-by-step challenge walkthrough
 ├── scripts/
 │   └── generate_seed_data.py    # Deterministic synthetic seed data generator
 ├── .env.example
