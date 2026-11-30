@@ -2,7 +2,7 @@
 
 An agentic AI engineering project implementing **Desk**, an intelligent customer operations assistant for **Meridian Supply Co.**, a premier B2B industrial distributor of valves, pumps, piping, flanges, gaskets, hardware, instrumentation, and plant safety gear.
 
-This repository implements the foundational architecture and **Challenges 1, 2, and 3** of the *Agentic AI Engineering: 15 Progressive Coding Challenges*. The system is engineered to be clean, modular, and extensible, providing a solid foundation for future challenges (4–15) without restructuring existing core components.
+This repository implements the foundational architecture and **Challenges 1, 2, 3, and 4** of the *Agentic AI Engineering: 15 Progressive Coding Challenges*. The system is engineered to be clean, modular, and extensible, providing a solid foundation for future challenges (5–15) without restructuring existing core components.
 
 ---
 
@@ -33,12 +33,18 @@ ai-hackathon-2026/
 │   │   ├── chat.py              # Interactive streaming REPL, slash commands
 │   │   └── session_manager.py   # JSON persistence & sliding window (pinned system prompt)
 │   │
-│   └── ch03_structured_outputs/
+│   ├── ch03_structured_outputs/
+│   │   ├── __init__.py
+│   │   ├── schemas.py           # Pydantic OrderRequest schema & multi-intent rules
+│   │   ├── extractor.py         # Email extraction engine & JSON parsing
+│   │   ├── validator.py         # Schema validator with 2-attempt repair & needs_review routing
+│   │   └── batch_processor.py   # Batch processing across 30 emails & field accuracy evaluation
+│   │
+│   └── ch04_naive_rag/
 │       ├── __init__.py
-│       ├── schemas.py           # Pydantic OrderRequest schema & multi-intent rules
-│       ├── extractor.py         # Email extraction engine & JSON parsing
-│       ├── validator.py         # Schema validator with 2-attempt repair & needs_review routing
-│       └── batch_processor.py   # Batch processing across 30 emails & field accuracy evaluation
+│       ├── chunker.py           # Fixed 500-token chunker with 50-token overlap & citation generator
+│       ├── vector_store.py      # ChromaDB vector store with offline ONNX MiniLM & idempotent ingest
+│       └── desk.py              # Grounded Q&A CLI (ingest, ask, --debug) with refusal guardrails
 │
 ├── data/
 │   ├── catalog.csv              # 200 industrial supply items (MS-XXX-YYYY SKU format)
@@ -52,11 +58,12 @@ ai-hackathon-2026/
 │   ├── ch03/                    # extracted_orders.jsonl & evaluation_report.json
 │   └── needs_review/            # Failed/unresolved extractions routed for human review
 │
-├── tests/                       # Pytest test suite (27 automated tests)
+├── tests/                       # Pytest test suite (44 automated tests)
 │   ├── test_models.py
 │   ├── test_ch01.py
 │   ├── test_ch02.py
-│   └── test_ch03.py
+│   ├── test_ch03.py
+│   └── test_ch04.py
 │
 ├── docs/                        # Architecture & reference documentation
 ├── scripts/
@@ -228,6 +235,30 @@ Outputs:
 
 ---
 
+### Challenge 4 – Naive RAG (Policy Question Answering & Citations)
+1. Ingest all 12 policy Markdown documents into the local ChromaDB vector store:
+```bash
+python -m challenges.ch04_naive_rag.desk ingest
+```
+
+2. Ask Desk policy questions grounded strictly on retrieved excerpts with inline citations:
+```bash
+python -m challenges.ch04_naive_rag.desk ask "What is the return window under the 2025 return policy?"
+```
+
+3. Enable `--debug` mode to inspect top-4 retrieved chunks, similarity scores, and distance metrics:
+```bash
+python -m challenges.ch04_naive_rag.desk ask --debug "What is the warranty period for centrifugal slurry pumps?"
+```
+
+4. Out-of-scope question handling (refusal guardrail):
+```bash
+python -m challenges.ch04_naive_rag.desk ask "What is the policy on company spaceships?"
+# Returns exactly: not in the documents
+```
+
+---
+
 ## Running Tests
 
 Execute the full Pytest suite:
@@ -235,11 +266,12 @@ Execute the full Pytest suite:
 python -m pytest tests/ -v
 ```
 
-The test suite runs 27 comprehensive tests across all components without needing live API keys:
+The test suite runs 44 comprehensive tests across all components without needing live API keys:
 - Model client configuration and missing variable validation.
 - OpenAI Responses API and AnthropicFoundry Messages API mock integrations.
 - Exponential backoff retry logic on rate limits (429) and transient errors (500, timeouts).
 - CLI commands and latency/cost tracking for Challenge 1.
 - Sliding window, system prompt pinning, and session persistence for Challenge 2.
 - Pydantic schema validation, SKU discipline, repair feedback loop, and needs_review escalation for Challenge 3.
+- Document chunking (~500 tokens, 50-token overlap), citation tags (`[doc.md#N]`), idempotent vector ingestion, RAG grounding, and negative refusal guardrails for Challenge 4.
 
