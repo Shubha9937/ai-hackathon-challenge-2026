@@ -2,7 +2,7 @@
 
 An agentic AI engineering project implementing **Desk**, an intelligent customer operations assistant for **Meridian Supply Co.**, a premier B2B industrial distributor of valves, pumps, piping, flanges, gaskets, hardware, instrumentation, and plant safety gear.
 
-This repository implements the foundational architecture and **Challenges 1, 2, 3, and 4** of the *Agentic AI Engineering: 15 Progressive Coding Challenges*. The system is engineered to be clean, modular, and extensible, providing a solid foundation for future challenges (5–15) without restructuring existing core components.
+This repository implements the foundational architecture and **Challenges 1, 2, 3, 4, and 5** of the *Agentic AI Engineering: 15 Progressive Coding Challenges*. The system is engineered to be clean, modular, and extensible, providing a solid foundation for future challenges (6–15) without restructuring existing core components.
 
 ---
 
@@ -40,15 +40,26 @@ ai-hackathon-2026/
 │   │   ├── validator.py         # Schema validator with 2-attempt repair & needs_review routing
 │   │   └── batch_processor.py   # Batch processing across 30 emails & field accuracy evaluation
 │   │
-│   └── ch04_naive_rag/
+│   ├── ch04_naive_rag/
+│   │   ├── __init__.py
+│   │   ├── chunker.py           # Fixed 500-token chunker with 50-token overlap & citation generator
+│   │   ├── vector_store.py      # ChromaDB vector store with offline ONNX MiniLM & idempotent ingest
+│   │   └── desk.py              # Grounded Q&A CLI (ingest, ask, --debug) with refusal guardrails
+│   │
+│   └── ch05_advanced_rag/
 │       ├── __init__.py
-│       ├── chunker.py           # Fixed 500-token chunker with 50-token overlap & citation generator
-│       ├── vector_store.py      # ChromaDB vector store with offline ONNX MiniLM & idempotent ingest
-│       └── desk.py              # Grounded Q&A CLI (ingest, ask, --debug) with refusal guardrails
+│       ├── chunker.py           # Structure-aware heading chunker with table preservation & catalog indexing
+│       ├── bm25.py              # Pure-Python BM25Okapi lexical engine for exact SKU & currency tokens
+│       ├── hybrid_search.py     # Dense vector + BM25 search with Reciprocal Rank Fusion (RRF)
+│       ├── reranker.py          # Temporal metadata filter (2025 over 2024) & cross-feature reranker
+│       ├── query_rewriter.py    # Query reformulation for conversational follow-ups
+│       ├── evaluator.py         # 40-question golden evaluation set runner & 5-step ablation table
+│       └── desk.py              # Advanced RAG CLI (ingest, ask, ablate, eval)
 │
 ├── data/
 │   ├── catalog.csv              # 200 industrial supply items (MS-XXX-YYYY SKU format)
 │   ├── orders.db                # SQLite database with 500 orders and 10 planted mismatches
+│   ├── golden_eval_set.json     # 40 curated questions mapped to ground-truth documents
 │   ├── mismatches_key.json      # Evaluation key for planted mismatches (isolated from runtime)
 │   ├── policies/                # 12 Markdown policies with tables & contradictory rules
 │   └── emails/                  # 30 customer emails and ground_truth.json
@@ -58,12 +69,13 @@ ai-hackathon-2026/
 │   ├── ch03/                    # extracted_orders.jsonl & evaluation_report.json
 │   └── needs_review/            # Failed/unresolved extractions routed for human review
 │
-├── tests/                       # Pytest test suite (44 automated tests)
+├── tests/                       # Pytest test suite (62 automated tests)
 │   ├── test_models.py
 │   ├── test_ch01.py
 │   ├── test_ch02.py
 │   ├── test_ch03.py
-│   └── test_ch04.py
+│   ├── test_ch04.py
+│   └── test_ch05.py
 │
 ├── docs/                        # Architecture & reference documentation
 │   └── WALKTHROUGH.md           # Comprehensive handbook & step-by-step challenge walkthrough
@@ -260,6 +272,29 @@ python -m challenges.ch04_naive_rag.desk ask "What is the policy on company spac
 
 ---
 
+### Challenge 5 – Advanced RAG, Measured (Hybrid Search & Reranking)
+1. Ingest both policies and catalog with structure-aware chunking and BM25 index initialization:
+```bash
+python -m challenges.ch05_advanced_rag.desk ingest
+```
+
+2. Run the 5-step ablation study on all 40 golden questions (Recall@5 and MRR):
+```bash
+python -m challenges.ch05_advanced_rag.desk ablate
+```
+
+3. Exact SKU lookup (resolves product specs, unit price, stock, and return policy):
+```bash
+python -m challenges.ch05_advanced_rag.desk ask --debug "What are the specifications and unit price of SKU MS-VLV-0200?"
+```
+
+4. Contradictory policy resolution (automatically quotes 2025 active over 2024 superseded):
+```bash
+python -m challenges.ch05_advanced_rag.desk ask "What is the return window and restocking fee for standard items, and how does it compare to the prior 2024 policy?"
+```
+
+---
+
 ## Running Tests
 
 Execute the full Pytest suite:
@@ -267,12 +302,13 @@ Execute the full Pytest suite:
 python -m pytest tests/ -v
 ```
 
-The test suite runs 44 comprehensive tests across all components without needing live API keys:
+The test suite runs 62 comprehensive tests across all components without needing live API keys:
 - Model client configuration and missing variable validation.
 - OpenAI Responses API and AnthropicFoundry Messages API mock integrations.
 - Exponential backoff retry logic on rate limits (429) and transient errors (500, timeouts).
 - CLI commands and latency/cost tracking for Challenge 1.
 - Sliding window, system prompt pinning, and session persistence for Challenge 2.
 - Pydantic schema validation, SKU discipline, repair feedback loop, and needs_review escalation for Challenge 3.
-- Document chunking (~500 tokens, 50-token overlap), citation tags (`[doc.md#N]`), idempotent vector ingestion, RAG grounding, and negative refusal guardrails for Challenge 4.
+- Document chunking, citations, and negative refusal guardrails for Challenge 4.
+- Structure-aware chunking, BM25 tokenizer, RRF hybrid fusion, temporal metadata filtering, query rewriting, and ablation metrics for Challenge 5.
 

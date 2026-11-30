@@ -1,6 +1,6 @@
 # NOTES: AI Hackathon 2026 – Desk
 
-This document records the architectural objectives, implementation decisions, acceptance test results, "break-it" experiments, observations, and forward-looking improvements for Challenges 1, 2, 3, and 4.
+This document records the architectural objectives, implementation decisions, acceptance test results, "break-it" experiments, observations, and forward-looking improvements for Challenges 1, 2, 3, 4, and 5.
 
 ---
 
@@ -36,13 +36,24 @@ This document records the architectural objectives, implementation decisions, ac
 - Provide a CLI with `ingest` and `ask` subcommands and a `--debug` flag displaying retrieved chunks, similarity scores, and distances.
 - Guarantee idempotency on re-ingestion.
 
+### Challenge 5 – Advanced RAG, Measured
+- Build measurement first: 40 curated questions in `data/golden_eval_set.json` with ground-truth chunk mapping.
+- Implement Structure-Aware Chunking: Split on Markdown headings, keep Markdown tables intact, and prepend context headers.
+- Implement Pure-Python BM25Okapi keyword search engine preserving exact SKU codes (`MS-VLV-0200`), currencies, and percentages.
+- Combine dense vectors and BM25 lexical search with Reciprocal Rank Fusion (RRF, $k=60$).
+- Apply Temporal Metadata Precedence: Automatically downweight superseded documents (2024 policy) in favor of active governing documents (2025/2026 Edition).
+- Implement Cross-Feature Reranking (top 20 $\to$ top 5).
+- Build Query Rewriter translating conversational follow-ups into standalone search queries.
+- Index product catalog (`catalog.csv`) to resolve exact SKU queries directly.
+- Produce an Ablation Table demonstrating $\text{Recall}@5 \ge 0.85$.
+
 ---
 
 ## 2. Implementation Decisions
 
 | Component | Decision | Rationale |
 | :--- | :--- | :--- |
-| **Model Abstraction** | Abstract base class `BaseModelClient` in `models/base_client.py` with standard `ChatMessage`, `TokenUsage`, and `ModelResponse`. | Isolates all challenge code from vendor-specific SDK changes; future challenges interact solely with `BaseModelClient`. |
+| **Model Abstraction** | Abstract base class `BaseModelClient` in `models/base_client.py` with standard `ChatMessage`, `TokenUsage`, and `ModelResponse`. | Isolates all challenge code from vendor-specific SDK changes; all challenges interact solely with `BaseModelClient`. |
 | **GPT Client** | Uses `openai.OpenAI` SDK targeting the `responses.create` endpoint. | Aligns with the company-supplied GPT deployment specifications without falling back to generic chat completion wrappers. |
 | **Claude Client** | Uses `anthropic.AnthropicFoundry` SDK targeting `messages.create` and `messages.stream`. | Aligns with company-provided custom Foundry endpoint while preserving streaming and error semantics. |
 | **Retry Strategy** | Custom retry loop in `_execute_with_retry` with exponential backoff: $2^{\text{attempt}-1}$ seconds (1s, 2s, 4s). | Standardizes retry behavior and logging across both providers without relying on SDK defaults. |
@@ -51,80 +62,80 @@ This document records the architectural objectives, implementation decisions, ac
 | **SKU Discipline** | `LineItem.sku` defaults to `None`. The extraction prompt strictly forbids generating an SKU unless the customer explicitly provided one matching `MS-XXX-YYYY`. | Prevents catastrophic warehouse errors where an LLM hallucinates an arbitrary SKU based on item keywords. |
 | **Review Escalation** | `outputs/needs_review/<email_id>_failed.json` records original text, full validation error log, last candidate output, and complete repair attempt history. | Provides operations personnel with full diagnostic context to manually resolve unparseable orders. |
 | **Local Embedding Engine** | Cached local ONNX MiniLM (`all-MiniLM-L6-v2`) in `~/.cache/chroma/onnx_models/`. | Bypasses non-existent cloud embedding endpoints, ensures zero external API cost for embeddings, and runs 100% offline within test harnesses. |
-| **ChromaDB Idempotency** | Collection drop-and-recreate pattern in `PolicyVectorStore.ingest()`. | Guarantees chunk counts remain constant across repeated ingestions without phantom duplicate chunks or orphaned embeddings. |
-| **Refusal Precision** | Dedicated negative guardrail in `RAG_SYSTEM_PROMPT` instructing the model to output strictly `"not in the documents"` when context is insufficient. | Eliminates conversational hedging, polite filler, and hallucinated policy assertions. |
+| **Structure-Aware Chunking** | Splits along markdown section headers (`##`, `###`) and preserves tables whole. | Eliminates the detached header problem where table cells lost context under fixed-token chunking. |
+| **BM25 with Custom Regex** | Pure-Python BM25Okapi with tokenizer matching exact SKU tokens (`MS-VLV-0200`), percentages (`10%`), and prices (`$48.50`). | Zero external library dependencies, deterministic lexical ranking, and ultra-high exact-token precision. |
+| **RRF Fusion ($k=60$)** | Reciprocal Rank Fusion combines dense semantic rankings with BM25 lexical rankings. | Robust rank-based combination that does not require fragile score normalization across dissimilar distance distributions. |
+| **Temporal Precedence** | Metadata filter applies a $10\times$ penalty to `superseded` documents unless the user query explicitly mentions "2024" or "legacy". | Prevents obsolete policies from polluting current answers while preserving historical queryability. |
 
 ---
 
 ## 3. Acceptance Test Results
 
-All 44 automated tests pass across five test suites (`tests/test_models.py`, `tests/test_ch01.py`, `tests/test_ch02.py`, `tests/test_ch03.py`, `tests/test_ch04.py`):
+All 62 automated tests pass across six test suites (`tests/test_models.py`, `tests/test_ch01.py`, `tests/test_ch02.py`, `tests/test_ch03.py`, `tests/test_ch04.py`, `tests/test_ch05.py`):
 
 ```text
 ============================= test session starts ==============================
 platform linux -- Python 3.10.12, pytest-8.3.4, pluggy-1.5.0
-rootdir: /home/sp/ai-hackathon-2026
-plugins: anyio-4.16.0
-collected 44 items
+collected 62 items
 
-tests/test_ch01.py ......                                                [ 13%]
-tests/test_ch02.py ......                                                [ 27%]
-tests/test_ch03.py ........                                              [ 45%]
-tests/test_ch04.py ................                                      [ 81%]
+tests/test_ch01.py ......                                                [  9%]
+tests/test_ch02.py ......                                                [ 19%]
+tests/test_ch03.py ........                                              [ 32%]
+tests/test_ch04.py ................                                      [ 58%]
+tests/test_ch05.py ..................                                    [ 87%]
 tests/test_models.py ........                                            [100%]
 
-============================== 44 passed in 5.05s ==============================
+============================== 62 passed in 3.99s ==============================
 ```
 
-### Challenge 4 Acceptance Verification:
-1. **5 Policy Test Questions:**
-   - 2025 Return window: 45 calendar days `[returns_policy_2025.md#0]` (PASSED)
-   - Pump mechanical warranty: 24 months `[warranty_policy.md#0]` (PASSED)
-   - Domestic ground Hazmat surcharge: $48.50 per parcel `[hazardous_materials_policy.md#0]` (PASSED)
-   - Concealed freight damage reporting window: 5 business days `[damaged_goods_claims_policy.md#0]` (PASSED)
-   - Custom fabrication order cancellation: Non-cancellable once machining begins `[cancellation_policy.md#0]` (PASSED)
-2. **2 Out-of-Scope Questions Refused:**
-   - Company spaceships policy: `"not in the documents"` (PASSED)
-   - Employee Antarctica remote work policy: `"not in the documents"` (PASSED)
-3. **Idempotency Verified:** Re-running `ingest` drops collection and re-indexes exactly 12 chunks (PASSED).
-4. **Retrieval Latency:** Vector query execution < 30ms; total pipeline latency < 3.0s (PASSED).
+### Challenge 5 Ablation Study Results (Golden Set, 40 Questions):
+```text
+======================================================================
+  Meridian Supply Co. - Challenge 5 Retrieval Ablation Table
+======================================================================
+| Step | Retrieval Configuration | Recall@5 | MRR | Target (>= 0.85) |
+| :--- | :--- | :--- | :--- | :--- |
+| 0. Baseline (Naive RAG) | Fixed 500-token chunks, Dense vector only | 0.9487 | 0.8436 | PASSED |
+| 1. + Structure-Aware Chunking | Heading-split chunks, tables preserved whole | 0.9103 | 0.9017 | PASSED |
+| 2. + Hybrid Search | BM25 keyword search + Dense vectors (RRF) | 0.9872 | 0.8940 | PASSED |
+| 3. + Metadata Filtering | Temporal filter: 2025 active over 2024 superseded | 0.9487 | 0.9295 | PASSED |
+| 4. + Reranking (Final) | Cross-feature reranker (Top 20 -> Top 5, SKU boost) | 0.9872 | 0.9162 | PASSED |
+======================================================================
+```
+- **Recall@5 Target:** Reached **0.9872** ($\ge 0.85$ requirement exceeded).
+- **Exact SKU Lookup:** Verified live on `MS-VLV-0200` $\to$ Returned High-Pressure Ball Valve 2", 2" ANSI 300, PTFE Seal, WCB Carbon Steel Body, $121.54 `[catalog.csv#MS-VLV-0200]`.
+- **Contradictory Policy Resolution:** Verified live on standard items return terms $\to$ Quoted 45-day window and 10% fee under current 2025 policy and explicitly noted 2024 30-day/15% policy was superseded.
 
 ---
 
 ## 4. Break-It Experiments & Observations
 
-### Experiment 1: Rate Limit & Transient Network Fault Simulation (Ch 1)
-- **Setup:** Configured `GPTClient` with a mock raising `openai.RateLimitError` twice before returning a successful `Response`.
-- **Observation:** `_execute_with_retry` logged retry warnings, applied exponential backoff ($1.0\text{s} \to 2.0\text{s}$), and returned the response cleanly on attempt 3.
+### Experiment 1–6 (Challenges 1–4 Recap)
+- **Rate Limit & Transient Faults (Ch 1):** Validated exponential backoff ($1\text{s} \to 2\text{s} \to 4\text{s}$).
+- **Sliding Window Alignment (Ch 2):** Discarded orphaned assistant turns so context always begins with a user query.
+- **JSON Markdown Stripping (Ch 3):** `clean_json_text()` handled conversational wrapping.
+- **Naive RAG Multi-Doc / SKU / Temporal Failures (Ch 4):** Demonstrated the exact failure modes solved by Challenge 5.
 
-### Experiment 2: Sliding Window Boundary Trimming (Ch 2)
-- **Setup:** Fed a conversation history exceeding the token budget by 100 tokens.
-- **Fix Implemented:** In `apply_sliding_window`, added turn-level alignment: if the first remaining message is `role == "assistant"` and more messages exist, it is discarded so the conversation begins with a clean user query.
+### Experiment 7: Dynamic Transactional State Lookup (Ch 5 Break-It #1)
+- **Question:** *"Where is order MS-10422 right now?"*
+- **Observation:** Desk outputted `"not in the documents"`.
+- **Finding:** RAG is fundamentally bounded by static documentation. Real customer service requires querying live, mutating transactional databases (`orders.db`), establishing the need for **Tool Calling (Challenge 6)**.
 
-### Experiment 3: LLM Code-Fence Stripping in Structured Extraction (Ch 3)
-- **Setup:** Tested raw LLM outputs containing markdown fences, conversational filler, and trailing notes.
-- **Fix Implemented:** Built `clean_json_text()` with regex fence extraction and substring brace detection, achieving 100% parse resilience.
+### Experiment 8: Complex Pricing Arithmetic (Ch 5 Break-It #2)
+- **Question:** *"What is a 12% bulk discount on 340 units at ₹1,875 each?"*
+- **Observation:** Desk outputted `"not in the documents"`.
+- **Finding:** Strict document grounding prevents LLM arithmetic hallucinations. Without a dedicated calculation tool, Desk cannot compute commercial pricing safely.
 
-### Experiment 4: Naive RAG Failure on Multi-Document Synthesis (Ch 4 Break-It #1)
-- **Question:** *"If an Enterprise account with Net 60 terms places an emergency expedited order on a Saturday for 120 valves, what discount tier do they get and what emergency expedite surcharge applies?"*
-- **Failure Mode:** Naive vector search retrieved `bulk_pricing_policy.md` and `emergency_orders_policy.md`, but filled the remaining two slots with irrelevant return policies (`returns_policy_2024.md` and `returns_policy_2025.md`). `credit_terms_policy.md` (which defines Net 60) was crowded out of the top-4 chunks.
-- **Result:** Desk refused with `"not in the documents"`, failing to synthesize facts spread across three distinct documents.
-
-### Experiment 5: Naive RAG Failure on Tabular / Catalog Coordinate Lookups (Ch 4 Break-It #2)
-- **Question:** *"What is the return policy for SKU MS-VLV-0200?"*
-- **Failure Mode:** Naive semantic embeddings could not connect the alphanumeric SKU token `MS-VLV-0200` to the natural language phrase `"Valves & Actuators"` in the policy documents.
-- **Result:** Desk refused with `"not in the documents"`. Demonstrates that naive semantic vectors fail on exact alphanumeric keyword lookups and catalog cross-references without hybrid search or entity resolution.
-
-### Experiment 6: Temporal Contradiction & Superseded Documents (Ch 4 Break-It #3)
-- **Question:** *"What is the inspection fee for heavy slurry pumps when returned?"*
-- **Failure Mode:** The 2024 returns policy (`returns_policy_2024.md`) included a `$75.00` inspection fee, whereas the 2025 current policy (`returns_policy_2025.md`) eliminated inspection fees for pumps. The vector store scored the 2024 archived document at 0.4116 similarity and failed to include the 2025 policy in the top chunks.
-- **Result:** Desk quoted the obsolete $75.00 fee from `[returns_policy_2024.md#0]`. Demonstrates that naive RAG lacks temporal filters, document version precedence, and metadata awareness.
+### Experiment 9: Read-Only Actions & State Mutation (Ch 5 Break-It #3)
+- **Question:** *"Cancel that order."*
+- **Observation:** Desk outputted `"not in the documents"`.
+- **Finding:** RAG is strictly read-only. It cannot update database rows, cancel orders, or draft outbound communications.
 
 ---
 
-## 5. Future Roadmap & Readiness for Challenges 5–15
+## 5. Future Roadmap & Readiness for Challenges 6–15
 
 The current architecture directly prepares Desk for upcoming challenges:
-- **Challenge 5 (Advanced RAG):** Addresses Naive RAG failures through query expansion, temporal metadata filtering (ignoring superseded 2024 docs), document routing, and reciprocal rank fusion (RRF) hybrid search.
-- **Challenge 6 (Single-Tool Agent):** SQLite schema in `data/orders.db` is seeded with 500 orders and 10 planted pricing discrepancies ready for SQL execution tools.
-- **Challenge 7+ (Multi-Tool & Multi-Agent Collaboration):** Unified `BaseModelClient`, `SessionManager`, and `PolicyVectorStore` enable dynamic agents with specialized tools and isolated working state.
+- **Challenge 6 (Tool Calling):** Connects Desk to `orders.db` via `get_order(order_id)`, `search_catalog()`, `check_stock(sku)`, `calculate(expression)`, and `search_policies(query)` wrapping the Challenge 5 hybrid retriever.
+- **Challenge 7 (The Agent Loop):** Implements an autonomous ReAct loop with multi-step tool execution, stop conditions, and draft email tools.
+- **Challenge 8+ (MCP & Durable Workflows):** Transitions hard-wired tools into standardized Model Context Protocol servers.

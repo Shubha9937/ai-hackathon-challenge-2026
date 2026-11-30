@@ -1,0 +1,375 @@
+[
+  {
+    "id": "q01",
+    "question": "What is the return window for standard items under the 2025 return policy?",
+    "expected_answer": "45 calendar days from delivery confirmation",
+    "ground_truth_docs": [
+      "returns_policy_2025.md"
+    ],
+    "category": "policy_lookup",
+    "temporal_relevance": "2025"
+  },
+  {
+    "id": "q02",
+    "question": "What is the return window for full-length pipe and tubing?",
+    "expected_answer": "30 calendar days with undamaged mill coating and no cuts",
+    "ground_truth_docs": [
+      "returns_policy_2025.md"
+    ],
+    "category": "table_query",
+    "temporal_relevance": "2025"
+  },
+  {
+    "id": "q03",
+    "question": "What is the restocking fee for valves and actuators returned under the 2025 policy?",
+    "expected_answer": "10% restocking fee for uninstalled items with factory sealed caps",
+    "ground_truth_docs": [
+      "returns_policy_2025.md"
+    ],
+    "category": "table_query",
+    "temporal_relevance": "2025"
+  },
+  {
+    "id": "q04",
+    "question": "What restocking fee applies to industrial pumps and motors under the 2025 policy?",
+    "expected_answer": "12% restocking fee for crated items never filled with liquid",
+    "ground_truth_docs": [
+      "returns_policy_2025.md"
+    ],
+    "category": "table_query",
+    "temporal_relevance": "2025"
+  },
+  {
+    "id": "q05",
+    "question": "How many days is an RMA number valid from issuance?",
+    "expected_answer": "21 calendar days from issuance",
+    "ground_truth_docs": [
+      "returns_policy_2025.md"
+    ],
+    "category": "policy_lookup",
+    "temporal_relevance": "2025"
+  },
+  {
+    "id": "q06",
+    "question": "What condition is required to return Safety and PPE items under the 2025 policy?",
+    "expected_answer": "0% restocking fee (free return) within 45 days with original tags and hygienic seal intact",
+    "ground_truth_docs": [
+      "returns_policy_2025.md"
+    ],
+    "category": "table_query",
+    "temporal_relevance": "2025"
+  },
+  {
+    "id": "q07",
+    "question": "Can chemical or hazardous materials be returned once dispatched?",
+    "expected_answer": "Strictly non-returnable once dispatched",
+    "ground_truth_docs": [
+      "returns_policy_2025.md"
+    ],
+    "category": "policy_lookup",
+    "temporal_relevance": "2025"
+  },
+  {
+    "id": "q08",
+    "question": "How did the standard return window change between the 2024 policy and the 2025 policy?",
+    "expected_answer": "The return window was extended from 30 calendar days from invoice in 2024 to 45 calendar days from delivery confirmation in 2025; 2024 is superseded",
+    "ground_truth_docs": [
+      "returns_policy_2025.md",
+      "returns_policy_2024.md"
+    ],
+    "category": "temporal_conflict",
+    "temporal_relevance": "2025"
+  },
+  {
+    "id": "q09",
+    "question": "What was the legacy 2024 restocking fee for standard valves compared to the 2025 rate?",
+    "expected_answer": "In 2024 it was 15%, reduced to 10% in the current 2025 policy",
+    "ground_truth_docs": [
+      "returns_policy_2025.md",
+      "returns_policy_2024.md"
+    ],
+    "category": "temporal_conflict",
+    "temporal_relevance": "2025"
+  },
+  {
+    "id": "q10",
+    "question": "Under the current 2025 policy, does Meridian charge an inspection fee on returned pumps?",
+    "expected_answer": "No inspection fee applies in 2025; the 5 inspection fee was under the superseded 2024 policy",
+    "ground_truth_docs": [
+      "returns_policy_2025.md",
+      "returns_policy_2024.md"
+    ],
+    "category": "temporal_conflict",
+    "temporal_relevance": "2025"
+  },
+  {
+    "id": "q11",
+    "question": "What is the standard limited warranty duration for valves and piping components?",
+    "expected_answer": "12 months limited warranty against defects in materials and workmanship",
+    "ground_truth_docs": [
+      "warranty_policy.md"
+    ],
+    "category": "policy_lookup"
+  },
+  {
+    "id": "q12",
+    "question": "What is the mechanical warranty duration for centrifugal slurry pumps?",
+    "expected_answer": "24 months mechanical warranty from delivery date",
+    "ground_truth_docs": [
+      "warranty_policy.md"
+    ],
+    "category": "policy_lookup"
+  },
+  {
+    "id": "q13",
+    "question": "Are O-rings and mechanical seals subjected to caustic media covered under warranty?",
+    "expected_answer": "No, normal wear and tear on seals, packing, and O-rings is excluded from warranty",
+    "ground_truth_docs": [
+      "warranty_policy.md"
+    ],
+    "category": "policy_lookup"
+  },
+  {
+    "id": "q14",
+    "question": "Does the warranty cover equipment operated exceeding rated pressure limits?",
+    "expected_answer": "No, operation exceeding rated pressure or temperature limits is excluded",
+    "ground_truth_docs": [
+      "warranty_policy.md"
+    ],
+    "category": "policy_lookup"
+  },
+  {
+    "id": "q15",
+    "question": "What domestic ground surcharge applies to hazardous materials parcels?",
+    "expected_answer": "8.50 per parcel",
+    "ground_truth_docs": [
+      "hazardous_materials_policy.md"
+    ],
+    "category": "policy_lookup"
+  },
+  {
+    "id": "q16",
+    "question": "Is air freight permitted for hazard classes 3, 4.1, and 8?",
+    "expected_answer": "Air freight is strictly prohibited for hazard classes 3, 4.1, and 8",
+    "ground_truth_docs": [
+      "hazardous_materials_policy.md"
+    ],
+    "category": "policy_lookup"
+  },
+  {
+    "id": "q17",
+    "question": "What documentation is required upon delivery of hazardous materials shipments?",
+    "expected_answer": "Signed Hazmat receiving documentation is mandatory upon delivery",
+    "ground_truth_docs": [
+      "hazardous_materials_policy.md"
+    ],
+    "category": "policy_lookup"
+  },
+  {
+    "id": "q18",
+    "question": "What discount is offered for ordering 10 to 49 units of a single SKU?",
+    "expected_answer": "Tier 1 provides a 5.0% discount off catalog price, automatic at checkout",
+    "ground_truth_docs": [
+      "bulk_pricing_policy.md"
+    ],
+    "category": "table_query"
+  },
+  {
+    "id": "q19",
+    "question": "What discount is offered for ordering 50 to 99 units of a single SKU?",
+    "expected_answer": "Tier 2 provides a 10.0% discount off catalog price, automatic at checkout",
+    "ground_truth_docs": [
+      "bulk_pricing_policy.md"
+    ],
+    "category": "table_query"
+  },
+  {
+    "id": "q20",
+    "question": "What approval level is required for a 15% Tier 3 bulk discount?",
+    "expected_answer": "Account Manager Review for 100 to 249 units",
+    "ground_truth_docs": [
+      "bulk_pricing_policy.md"
+    ],
+    "category": "table_query"
+  },
+  {
+    "id": "q21",
+    "question": "What approval level is required for a 20% Tier 4 bulk discount?",
+    "expected_answer": "Operations Director Approval for 250+ units",
+    "ground_truth_docs": [
+      "bulk_pricing_policy.md"
+    ],
+    "category": "table_query"
+  },
+  {
+    "id": "q22",
+    "question": "Are custom engineered pumps eligible for automatic Tier 3 and Tier 4 discounts?",
+    "expected_answer": "No, custom engineered pumps and specialty alloys are exempt from automatic Tier 3/4 discounts",
+    "ground_truth_docs": [
+      "bulk_pricing_policy.md"
+    ],
+    "category": "policy_lookup"
+  },
+  {
+    "id": "q23",
+    "question": "What are the standard commercial credit payment terms upon credit approval?",
+    "expected_answer": "Net 30 days from date of invoice upon credit approval",
+    "ground_truth_docs": [
+      "credit_terms_policy.md"
+    ],
+    "category": "policy_lookup"
+  },
+  {
+    "id": "q24",
+    "question": "What spend is required for an enterprise account to qualify for extended Net 60 terms?",
+    "expected_answer": "Minimum 50,000 annual spend for established enterprise accounts",
+    "ground_truth_docs": [
+      "credit_terms_policy.md"
+    ],
+    "category": "policy_lookup"
+  },
+  {
+    "id": "q25",
+    "question": "What discount is offered for early invoice payment under credit terms?",
+    "expected_answer": "2% discount if paid within 10 days of invoice date (2/10 Net 30)",
+    "ground_truth_docs": [
+      "credit_terms_policy.md"
+    ],
+    "category": "policy_lookup"
+  },
+  {
+    "id": "q26",
+    "question": "What is the initial commercial credit line established upon submitting 3 references?",
+    "expected_answer": "5,000 initial credit line",
+    "ground_truth_docs": [
+      "credit_terms_policy.md"
+    ],
+    "category": "policy_lookup"
+  },
+  {
+    "id": "q27",
+    "question": "How many business days do customers have to report concealed freight damage?",
+    "expected_answer": "Concealed damage must be reported within 5 business days of delivery with photos",
+    "ground_truth_docs": [
+      "damaged_goods_claims_policy.md"
+    ],
+    "category": "policy_lookup"
+  },
+  {
+    "id": "q28",
+    "question": "What must consignees note on the carrier Bill of Lading upon delivery if cartons are damaged?",
+    "expected_answer": "Note visible carton or crate damage on the carrier Bill of Lading (BOL)",
+    "ground_truth_docs": [
+      "damaged_goods_claims_policy.md"
+    ],
+    "category": "policy_lookup"
+  },
+  {
+    "id": "q29",
+    "question": "What is the fee and dispatch timeframe for Same-Day Rush Dispatch?",
+    "expected_answer": "Dispatched within 2 hours of confirmation for 50 flat fee + carrier premium",
+    "ground_truth_docs": [
+      "emergency_orders_policy.md"
+    ],
+    "category": "table_query"
+  },
+  {
+    "id": "q30",
+    "question": "What is the fee structure for Dedicated Courier Hot-Shot dispatch?",
+    "expected_answer": ".50 per loaded mile with a 50 minimum",
+    "ground_truth_docs": [
+      "emergency_orders_policy.md"
+    ],
+    "category": "table_query"
+  },
+  {
+    "id": "q31",
+    "question": "What is the flat fee for Next Flight Out (NFO) cargo dispatch?",
+    "expected_answer": "00 flat fee + air freight, dispatched on earliest commercial cargo flight",
+    "ground_truth_docs": [
+      "emergency_orders_policy.md"
+    ],
+    "category": "table_query"
+  },
+  {
+    "id": "q32",
+    "question": "Can standard stock order cancellations be made free of charge before shipment?",
+    "expected_answer": "Yes, cancellations are free of charge if requested before Awaiting Shipment or In Transit status",
+    "ground_truth_docs": [
+      "cancellation_policy.md"
+    ],
+    "category": "policy_lookup"
+  },
+  {
+    "id": "q33",
+    "question": "How are cancellation requests treated after an order has dispatched?",
+    "expected_answer": "Treated as returns subject to standard restocking fees",
+    "ground_truth_docs": [
+      "cancellation_policy.md"
+    ],
+    "category": "policy_lookup"
+  },
+  {
+    "id": "q34",
+    "question": "Can custom fabrication orders be cancelled once machining has begun?",
+    "expected_answer": "Non-cancellable once raw material cutting or machining has begun",
+    "ground_truth_docs": [
+      "cancellation_policy.md"
+    ],
+    "category": "policy_lookup"
+  },
+  {
+    "id": "q35",
+    "question": "Which Incoterms 2020 rules govern standard international sales?",
+    "expected_answer": "Ex Works (EXW) or Free Carrier (FCA Houston, TX)",
+    "ground_truth_docs": [
+      "international_freight_policy.md"
+    ],
+    "category": "policy_lookup"
+  },
+  {
+    "id": "q36",
+    "question": "What export documentation does Meridian provide for international freight orders?",
+    "expected_answer": "Commercial Invoice, Packing List, Certificate of Origin, and Mill Test Reports (MTRs)",
+    "ground_truth_docs": [
+      "international_freight_policy.md"
+    ],
+    "category": "policy_lookup"
+  },
+  {
+    "id": "q37",
+    "question": "What fee applies if opened or unpackaged hardware is accepted for warehouse re-entry?",
+    "expected_answer": "Subject to a 25% repackaging fee if accepted",
+    "ground_truth_docs": [
+      "restocking_fees_policy.md"
+    ],
+    "category": "policy_lookup"
+  },
+  {
+    "id": "q38",
+    "question": "What are the specifications and unit price of SKU MS-VLV-0200?",
+    "expected_answer": "High-Pressure Ball Valve 2 inch, ANSI 300, PTFE Seal, WCB Carbon Steel Body, 21.54",
+    "ground_truth_docs": [
+      "catalog.csv",
+      "returns_policy_2025.md"
+    ],
+    "category": "sku_lookup"
+  },
+  {
+    "id": "q39",
+    "question": "What is the category and 2025 return condition for SKU MS-VLV-0100?",
+    "expected_answer": "Valves category, 10% restocking fee, 45-day window, uninstalled with factory sealed caps",
+    "ground_truth_docs": [
+      "catalog.csv",
+      "returns_policy_2025.md"
+    ],
+    "category": "sku_lookup"
+  },
+  {
+    "id": "q40",
+    "question": "What is the policy on company spaceships and interplanetary freight?",
+    "expected_answer": "not in the documents",
+    "ground_truth_docs": [],
+    "category": "out_of_scope"
+  }
+]

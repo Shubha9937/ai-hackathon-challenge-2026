@@ -42,6 +42,7 @@ outputs/ch03/*
 outputs/needs_review/*
 !outputs/needs_review/.gitkeep
 data/chroma_db/
+data/chroma_db_v2/
 
 # Testing & Coverage
 .pytest_cache/
