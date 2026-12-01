@@ -394,9 +394,49 @@ Even a durable workflow hits a fundamental ceiling when asked to **audit all 500
 
 ---
 
+## Challenge 12: Multi-Agent Systems
+
+**Directory:** `challenges/ch12_multi_agent/`
+
+Challenge 12 breaks the single-context bottleneck by decomposing the 500-order audit across **isolated-context specialist agents** coordinated by an Orchestrator over a **file-backed blackboard** and an **Agent2Agent (A2A)** HTTP/JSON-RPC service.
+
+### 1. Core Architectural Components
+1. **File-Based Blackboard (`blackboard.py`):**
+   - Slices all 500 orders + 1,821 line items into isolated JSON batch files under `multi_agent_store/<run_id>/batches/`.
+   - Workers persist detailed outputs to `artifacts/*.json` and pass only compact Pydantic summaries back to the orchestrator—eliminating giant inter-agent message bloat.
+2. **Specialized Isolated-Context Workers (`subagents.py`):**
+   - **`PricingAuditorAgent`:** Focused system prompt + catalog pricing comparison tools; enforces per-subagent `SubagentBudget` (`max_tokens`, `max_cost_usd`).
+   - **`PolicyAuditorAgent`:** Audits overdue open dispatches & stalled `Pending Review` holds per batch.
+   - **`VerifierAgent`:** Independently queries raw `orders.db` + `catalog.csv` on reported findings to filter false positives.
+   - **`SummariserAgent`:** Aggregates verified findings by customer into `audit_summary.md`.
+3. **Agent2Agent (`A2A`) Pricing Service (`a2a_server.py`):**
+   - Exposes `PricingAuditorAgent` via Starlette/Uvicorn with canonical Agent Card (`GET /.well-known/agent-card.json` and `/.well-known/agent.json`) and JSON-RPC 2.0 `POST /a2a` (`tasks/send`, `tasks/get`).
+   - Called directly by the Orchestrator via `A2APricingClient` (over live TCP HTTP or `httpx.ASGITransport`).
+4. **Orchestrator, Fault Tolerance & Single-Agent Baseline (`orchestrator.py`, `desk.py`):**
+   - Runs Pricing (A2A) + Policy batch workers in parallel up to `--concurrency`, retries transient worker failures, preserves partial reports if a worker fails permanently, and evaluates findings strictly post-run against isolated `data/mismatches_key.json`.
+
+### 2. Verified Live & Benchmark Results (500 Orders, 10 Planted Mismatches)
+- **Planted Pricing Mismatches Found:** **`10 / 10` (`100%` recall)**, independently confirmed by `VerifierAgent` (`10 confirmed, 0 false positives`).
+- **Live Wall-Clock vs. Cost Comparison (`gpt-6.2-sol`):**
+  - **`batch_size=50, concurrency=10` (23 isolated subagents: 1 Orchestrator + 10 Pricing A2A + 10 Policy + Verifier + Summariser):**
+    - Single-Agent Baseline: **`29.973s`**, `5,961` tokens, `$0.018645`
+    - Multi-Agent (Parallel + A2A + Verifier): **`11.873s` (`2.52x faster`)**, `5,295` tokens (`0.89x` total tokens because single-agent history grew over 11 turns), **`$0.024226` (`1.30x` USD cost** due to higher-rate output generation tokens distributed across 23 agents).
+  - **`batch_size=100, concurrency=6` (13 isolated subagents):** Single-Agent `11.183s` (`2,426` tok, `$0.008120`) vs. Multi-Agent `13.126s` across 2 worker waves (`3,459` tok = **`1.43x` tokens**, `$0.015522` = **`1.91x` USD cost**)—proving concurrency must match wave count and multi-agent architectures amplify overhead cost unless parallelism saturates serial bottlenecks!
+- **A2A TCP Round-Trip, Partial Failure & Budget Tests (`test_ch12.py`):** Verified live ephemeral `uvicorn` A2A Agent Card + `tasks/send`, retry + partial degradation recovery, `SubagentBudget` cap enforcement, and false-positive rejection.
+
+---
+
+## The "Break It" Laboratory: Flying Blind Without Traces & Regression Evals
+
+Running 13–23 parallel subagents exposes the Challenge 12 observability wall (**Challenge 13: Evals & Observability**):
+1. **Black-Box Non-Determinism:** Changing one line in an orchestrator or subagent prompt could silently drop recall from `10/10` to `8/10`, yet without OpenTelemetry spans and a multi-trial regression CI dataset we can only guess whether it improved or regressed.
+2. **Slow Failure Attribution:** When an LLM-driven subagent misses a planted discrepancy or spikes token spend by 3x, without hierarchical trace spans (Orchestrator -> Subagent -> Tool) and automated code/LLM-judge graders, pinpointing *which* worker, *which* step, and *why* costs exploded takes manual log archaeology.
+
+---
+
 ## Engineering Gotchas & Solutions Log
 
-Here are the real engineering problems encountered and solved across Challenges 1 through 11:
+Here are the real engineering problems encountered and solved across Challenges 1 through 12:
 
 | Issue | Root Cause | Solution Implemented |
 | :--- | :--- | :--- |
@@ -417,6 +457,7 @@ Here are the real engineering problems encountered and solved across Challenges 
 | **`MagicMock` Nested Objects in Rate & Cache Telemetry** | Unit tests mocking `client.settings` or SDK `cached_tokens` produced `MagicMock` instances instead of `int`/`Settings`, causing `TypeError` on arithmetic. | Added strict `isinstance(..., int)` and `isinstance(..., Settings)` guards across `models/gpt_client.py`, `models/claude_client.py`, and `ch09_context_memory/agent.py`. |
 | **Skill Script Relative DB Discovery & `write_scratchpad` Self-Verify Loop** | `monthly_report.py` sat 6 levels deep inside `skills/*/scripts/`, missing `data/orders.db` when invoked via default cwd, and treating `write_scratchpad` as a side-effect blocked read-only permission explanations. | Updated skill scripts to walk `Path(__file__).resolve().parents` to locate `data/orders.db`, and scoped `MUTATING_OR_EFFECT_TOOLS` strictly to external drafts, DB mutations, and sandbox code execution. |
 | **`gpt-6.2-sol` Rejecting Explicit `temperature` Parameter & Duplicate-Fraud Isolation** | Passing `temperature=0.0` explicitly to `gpt-6.2-sol` returned HTTP 400 (`Unsupported parameter: 'temperature'`), and reusing one order ID across test cases intentionally tripped our ledger duplicate-refund check. | Removed explicit `temperature` kwargs in `refund_workflow.py` LLM calls so `GPTClient` uses its model-safe defaults, and assigned distinct high-value test orders for escalation vs. HTTP tests. |
+| **Multi-Wave Serialization & `httpx.ASGITransport` Thread Constraints** | With 10 parallel workers (`5` pricing + `5` policy) and `concurrency=6`, wave splitting added an extra ~3s wait matching single-agent latency; also `httpx.ASGITransport` only supports async clients (`AsyncClient`), not sync `httpx.Client`. | Used `concurrency=10` (2.52x speedup across 500 orders) cleanly aligned to worker wave size, and wrapped `ASGITransport` in `asyncio.run(httpx.AsyncClient(...))` while keeping sync `httpx.Client` for live HTTP servers. |
 
 ---
 
@@ -555,7 +596,19 @@ python -m challenges.ch11_durable_workflows.desk list
 python -m challenges.ch11_durable_workflows.desk serve --host 127.0.0.1 --port 8766
 
 # -------------------------------------------------------------
-# Test Suite (All 122 Tests, $0 cost, offline)
+# Challenge 12: Multi-Agent Systems (Orchestrator + A2A)
+# -------------------------------------------------------------
+# 1. Run parallel multi-agent 500-order audit (Orchestrator + A2A Pricing + Policy + Verifier + Summariser)
+python -m challenges.ch12_multi_agent.desk audit --batch-size 50 --concurrency 10
+
+# 2. Benchmark Single-Agent baseline vs. Multi-Agent side-by-side
+python -m challenges.ch12_multi_agent.desk compare --batch-size 50 --concurrency 10
+
+# 3. Serve standalone Pricing Auditor over Agent2Agent (A2A) HTTP + JSON-RPC 2.0
+python -m challenges.ch12_multi_agent.desk serve-a2a --host 127.0.0.1 --port 8767
+
+# -------------------------------------------------------------
+# Test Suite (All 127 Tests, $0 cost, offline)
 # -------------------------------------------------------------
 python -m pytest tests/ -v
 ```

@@ -54,6 +54,8 @@ harness_store/workdirs/*
 !harness_store/workdirs/.gitkeep
 workflow_store/*.db
 workflow_store/*.db-*
+multi_agent_store/*
+!multi_agent_store/.gitkeep
 data/chroma_db/
 data/chroma_db_v2/
 

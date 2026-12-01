@@ -205,10 +205,18 @@ tests/test_models.py ........                                            [100%]
 - **SIGKILL + Idempotency + 10x Determinism (`test_ch11.py`):** Verified `os.kill(pid, signal.SIGKILL)` while paused -> restart -> approve leaves strictly `1` ledger entry; 10 repeated runs produced identical 6-step ordering; `TransientStepError` retried with backoff; HTTP endpoint `POST /runs/{id}/decision`, 24h escalation, and checkpoint prompt-replay passed.
 - **Break-It Finding (Next -> Challenge 12 Multi-Agent):** Asking a single-context agent/workflow to audit all **500 orders** for all **10 planted pricing mismatches** and policy violations degrades accuracy across late orders (#300 vs #3) and bloats one context window. Sharded worker agents with isolated fresh contexts, parallel execution, an independent Verifier, and A2A protocol are required.
 
+### Experiment 16: Challenge 12 500-Order Multi-Agent Audit, A2A & Cost/Time Multiple (Ch 12 -> Ch 13)
+- **Planted Discrepancies:** Multi-agent orchestrator found **`10 / 10` (100% recall)** planted pricing mismatches against `catalog.csv`; independent `VerifierAgent` verified **`10 confirmed, 0 false positives`** (and `test_ch12.py` proved fabricated claims get rejected).
+- **Live Wall-Clock vs. Token/Cost Tradeoff (`gpt-6.2-sol`):**
+  - `batch_size=50, concurrency=10` (23 isolated agent calls): Multi-agent finished in **`11.873s`** vs. Single-Agent **`29.973s`** (**`2.52x faster`**), at **`1.30x` USD cost** (`$0.024226` vs `$0.018645`, `5,295` vs `5,961` tokens as output generation scaled across workers while avoiding 11-turn cumulative prompt growth).
+  - `batch_size=100, concurrency=6` (13 isolated agent calls): **`1.43x` tokens** (`3,459` vs `2,426`) and **`1.91x` cost** (`$0.015522` vs `$0.008120`), while wave splitting made it `13.126s` vs `11.183s` (`0.85x`) — highlighting why worker concurrency must match fan-out width!
+- **A2A & Fault Recovery (`test_ch12.py`):** Verified live TCP `uvicorn` A2A `/.well-known/agent-card.json` + JSON-RPC `tasks/send`, retry/partial-failure survival, and `SubagentBudget` limits.
+- **Break-It Finding (Next -> Challenge 13 Evals & Observability):** Without OTel hierarchical spans across subagents + tools, repeatable multi-trial regression suites, and calibrated LLM-as-judge graders, any prompt edit or subagent cost regression leaves engineers flying blind.
+
 ---
 
-## 5. Future Roadmap & Readiness for Challenges 12–15
+## 5. Future Roadmap & Readiness for Challenges 13–15
 
 The current architecture prepares Desk directly for production longevity and governance:
-- **Challenge 12 (Multi-Agent Systems):** Decompose the 500-order audit across orchestrator + isolated batch workers (Pricing Auditor, Policy Auditor, Summariser), independent Verifier sampling, and Agent2Agent (A2A) service endpoints with honest wall-clock & token multiple comparison.
-- **Challenges 13–15 (Evals, Security & Production):** Build 50+ task OTel regression CI, 30+ attack red-team prompt-injection suite, and multi-tenant production SSE/background gateway.
+- **Challenge 13 (Evals & Observability):** Instrument GenAI OTel spans (model, tool, subagent), curate a 50+ task cross-challenge eval suite with code + calibrated LLM-as-judge + trajectory graders, measure multi-trial pass^k variance, enforce `desk eval` CI gates, and analyze 20 failure traces.
+- **Challenges 14–15 (Security & Production):** Defend against 30+ indirect prompt-injection & exfiltration attacks, enforce privilege separation & PII redaction, and ship a multi-tenant SSE/background API gateway under 50-concurrent-session load & chaos tests.
