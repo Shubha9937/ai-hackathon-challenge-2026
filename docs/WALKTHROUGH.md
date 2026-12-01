@@ -265,9 +265,54 @@ Observing Challenge 8 live across just **2 servers (23 tools)** immediately expo
 
 ---
 
+## Challenge 9: Context Engineering & Long-Term Memory
+
+**Directory:** `challenges/ch09_context_memory/`
+
+Challenge 9 transforms Desk from a stateless short-horizon agent into a **cost-bounded, long-horizon agent** capable of completing 60+ step workflows without losing Step-1 constraints and remembering customer facts across separate sessions.
+
+### 1. Core Architectural Components
+1. **Per-Step Budget Meter (`budget.py`):**
+   - Breaks down every prompt before dispatch into **System Prompt**, **Active Tool Definitions**, **Conversation History**, and **Tool Results**, alongside actual SDK input/output tokens, cached tokens, and estimated USD cost.
+   - Generates a live **Before vs. After Cost Comparison Table** against an unbounded Ch8-style 50-tool baseline.
+2. **Tool-Result Hygiene (`hygiene.py`):**
+   - Any tool payload exceeding `750` inline characters is automatically spilled to `memory_store/artifacts/art_XXXX_<tool>.txt`, returning a compact handle + preview + byte/line count in `messages` instead of flooding context.
+   - Desk inspects spilled data selectively on demand using `read_artifact(handle, offset, limit)`.
+3. **History Compaction & `notes.md` Scratchpad (`compactor.py`):**
+   - When non-system message tokens pass `--threshold` (default `2200` or custom), `ContextCompactor` summarizes older turns while explicitly pinning the **Step-1 original goal**, completed decisions, open items, and discovered IDs/SKUs (`ORD-*`, `MS-*`), clearing stale tool outputs.
+   - Immediately after compaction, `SessionScratchpad` re-reads `memory_store/sessions/<session_id>/notes.md` and injects it back into active history so structured progress survives multiple compactions.
+4. **Tools on Demand (`tool_loader.py`):**
+   - Instead of front-loading 23–50+ schemas (~11k+ tokens) on Step 1, Desk loads only **7 core context/memory tools** (`search_tools`, `read_artifact`, `write_scratchpad`, `read_scratchpad`, `read_customer_memory`, `write_customer_memory`, `update_customer_memory`) and activates Meridian business tools (`get_order`, `search_orders`, `check_stock`, `search_catalog`, `search_policies`, `calculate`, `draft_email`) lazily via `search_tools`.
+5. **Cross-Session Customer Memory + PII Guard (`memory_store.py`):**
+   - Persists structured per-customer facts (e.g., preferred courier, liftgate constraints) under `memory_store/customers/<slug>.json`, retrieved dynamically by relevance (`retrieve_relevant_memories`).
+   - Built-in secret/PII regex guard (`FORBIDDEN_PATTERNS`) rejects API keys, SSNs, credit cards, and passwords from ever being written to persistent memory.
+6. **Prompt Caching Integration (`models/gpt_client.py`, `models/claude_client.py`):**
+   - Keeps the system prompt prefix deterministic and extracts OpenAI `input_tokens_details.cached_tokens` and Anthropic `cache_read_input_tokens` / `cache_creation_input_tokens` (adding ephemeral `cache_control` breakpoints on Claude's system block).
+
+### 2. Verified Benchmark & Live Cross-Session Results
+- **60-Step Long-Horizon Benchmark (`desk benchmark`):**
+  - Completed cleanly in **60 steps** across **3 compactions** (steps 21, 39, 56), obeying the injected Step-1 rule `[MERIDIAN-STEP1-RULE-99]` in the final output.
+  - **Prompt Tokens Stayed Flat:** Step 1: `1,325` -> Step 25: `2,943` -> Step 50: `3,443` (vs `44,189` unbounded = **`-92.2%`**) -> Step 60: `3,030`.
+  - **Total 60-Step Savings:** `188,512` input tokens vs `1,890,840` unbounded (**`-90.0%`**), `41,949` cached prefix tokens, **`$0.4458`** vs `$4.7541` (**`-90.6%` cost reduction**).
+- **Live Cross-Session Recall (`yesterday` -> `today2`, `gpt-6.2-sol`):**
+  - Session `yesterday` persisted `preferred_courier: Old Dominion Liftgate Only` for `Apex Industrial Corp`.
+  - Session `today2` (`--threshold 1200`) triggered 1 compaction at Step 5 (`3,272 -> 2,966` tokens), spilled `get_order` to `art_0002_get_order.txt`, recalled `Old Dominion Liftgate Only` across sessions, and flagged that `ORD-2026-1008` lists `FedEx Freight` (`$0.027919`, `6,699` cached tokens, **`-84.1%` cost vs unbounded**).
+
+---
+
+## The "Break It" Laboratory: Unconstrained Context Agents Need a Production Harness
+
+Testing Challenge 9 on autonomous long-running sessions exposes why context management alone isn't enough (**Challenge 10: Agent Harness Engineering**):
+1. **No Destructive Tool Guardrails:** If asked to *"clean up old drafts or test orders"*, nothing intercepts dangerous write/delete calls with permission rules or user confirmation gates.
+2. **Unsandboxed Host Execution:** Spilled artifacts or code/shell helpers execute directly in the host environment without container/workspace isolation.
+3. **In-Memory Session Mortality:** Crashing mid-step loses active loop state without durable JSONL event logging (`--resume` replay).
+4. **System Prompt Bloat for Behavioral Rules:** Putting domain playbooks directly into the system prompt burns tokens even when irrelevant—motivating modular `AGENTS.md` / `SKILL.md` progressive disclosure.
+
+---
+
 ## Engineering Gotchas & Solutions Log
 
-Here are the real engineering problems encountered and solved across Challenges 1 through 8:
+Here are the real engineering problems encountered and solved across Challenges 1 through 9:
 
 | Issue | Root Cause | Solution Implemented |
 | :--- | :--- | :--- |
@@ -284,6 +329,8 @@ Here are the real engineering problems encountered and solved across Challenges 
 | **`mcp 2.3.0` Snake-Case Schema Fields & `ClientSessionGroup`** | MCP Python SDK 2.x uses `Tool.input_schema`, `CallToolResult.is_error`, and `structured_content` (not camelCase 1.x names), and `AsyncExitStack` on multi-server `stdio_client` failed with `anyio` cancel-scope errors on `__aenter__` exceptions. | Switched `MCPAgentToolManager` to official `ClientSessionGroup` with clean `__aenter__` exception cleanup and `mcp 2.x` snake_case fields (`discover` dropped from hanging to ~3.4s). |
 | **ChromaDB Cold-Import Latency in MCP Stdio Startup** | Importing `HybridSearchEngine` at top level in `tools.py` forced every `meridian-ops` stdio subprocess to load ChromaDB + ONNX runtime (~7s) before accepting MCP handshakes. | Made `HybridSearchEngine` and `AdvancedReranker` lazy-loaded inside `_get_policy_engine()`, cutting MCP server startup to < 2s. |
 | **MCP `2026-07-28` Stateless Streamable HTTP Headers & Scope Errors** | Stateless `2026-07-28` HTTP requests require `MCP-Method`, `MCP-Name`, `MCP-Protocol-Version: 2026-07-28`, and `_meta` envelope keys; plain `PermissionError` inside MCP tools got masked to generic error text. | Included full `2026-07-28` envelope headers and raised `mcp.server.mcpserver.exceptions.ToolError` for explicit scope violation messages (`requires 'write' scope`). |
+| **Post-Compaction Duplicate-Call False Positive** | After `ContextCompactor` dropped Step 1's `read_customer_memory` output, the model legitimately re-read customer memory in Step 4, tripping `max_repeated_calls=2`. | Cleared `call_counts` whenever `compacted_this_step=True` in `challenges/ch09_context_memory/agent.py` because pre-compaction tool outputs are no longer in the window. |
+| **`MagicMock` Nested Objects in Rate & Cache Telemetry** | Unit tests mocking `client.settings` or SDK `cached_tokens` produced `MagicMock` instances instead of `int`/`Settings`, causing `TypeError` on arithmetic. | Added strict `isinstance(..., int)` and `isinstance(..., Settings)` guards across `models/gpt_client.py`, `models/claude_client.py`, and `ch09_context_memory/agent.py`. |
 
 ---
 
@@ -373,7 +420,23 @@ python -m challenges.ch08_mcp.desk serve --transport http --host 127.0.0.1 --por
 npx @modelcontextprotocol/inspector python -m challenges.ch08_mcp.meridian_ops_server --transport stdio
 
 # -------------------------------------------------------------
-# Test Suite (All 101 Tests, $0 cost, offline)
+# Challenge 9: Context Engineering & Long-Term Memory
+# -------------------------------------------------------------
+# 1. Run 60-step controlled benchmark (Step-1 instruction survival + flat tokens/step)
+python -m challenges.ch09_context_memory.desk benchmark
+
+# 2. Session 1 ("Yesterday"): persist customer preference to long-term memory
+python -m challenges.ch09_context_memory.desk run --session-id yesterday "Apex Industrial Corp just told us their preferred shipping courier is Old Dominion Liftgate Only. Save this preference to long-term customer memory."
+
+# 3. Session 2 ("Today"): recall preference across sessions with tight compaction threshold
+python -m challenges.ch09_context_memory.desk run --session-id today --threshold 1200 --max-steps 6 "Check order ORD-2026-1008 for Apex Industrial Corp, verify stock of MS-VLV-0200, and recommend how to ship based on our stored courier preference from previous sessions."
+
+# 4. Inspect / manage customer memory store
+python -m challenges.ch09_context_memory.desk memory list
+python -m challenges.ch09_context_memory.desk memory read "Apex Industrial Corp"
+
+# -------------------------------------------------------------
+# Test Suite (All 109 Tests, $0 cost, offline)
 # -------------------------------------------------------------
 python -m pytest tests/ -v
 ```

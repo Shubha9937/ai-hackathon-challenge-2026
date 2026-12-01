@@ -380,8 +380,20 @@ class GPTClient(BaseModelClient):
         in_tok = getattr(usage_obj, "input_tokens", 0) if usage_obj else 0
         out_tok = getattr(usage_obj, "output_tokens", 0) if usage_obj else 0
         tot_tok = getattr(usage_obj, "total_tokens", in_tok + out_tok) if usage_obj else (in_tok + out_tok)
-        usage = TokenUsage(input_tokens=in_tok, output_tokens=out_tok, total_tokens=tot_tok)
-        cost = self.calculate_cost(usage.input_tokens, usage.output_tokens)
+        details = getattr(usage_obj, "input_tokens_details", None) if usage_obj else None
+        raw_cached = getattr(details, "cached_tokens", 0) if details else 0
+        cached_tok = raw_cached if isinstance(raw_cached, int) else 0
+        usage = TokenUsage(
+            input_tokens=in_tok,
+            output_tokens=out_tok,
+            total_tokens=tot_tok,
+            cached_tokens=cached_tok,
+        )
+        # Cached prompt tokens in OpenAI cost 50% of normal input rate (discounted savings)
+        uncached_in = max(0, usage.input_tokens - cached_tok)
+        cost = self.calculate_cost(uncached_in, usage.output_tokens) + (
+            self.calculate_cost(cached_tok, 0) * 0.5
+        )
 
         stop_reason = "tool_calls" if parsed_tool_calls else getattr(response, "status", "completed")
 

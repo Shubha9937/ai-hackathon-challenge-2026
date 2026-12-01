@@ -129,8 +129,20 @@ class ClaudeClient(BaseModelClient):
         usage_obj = getattr(message, "usage", None)
         in_tok = getattr(usage_obj, "input_tokens", 0) if usage_obj else 0
         out_tok = getattr(usage_obj, "output_tokens", 0) if usage_obj else 0
-        usage = TokenUsage(input_tokens=in_tok, output_tokens=out_tok, total_tokens=in_tok + out_tok)
-        cost = self.calculate_cost(usage.input_tokens, usage.output_tokens)
+        raw_cache_read = getattr(usage_obj, "cache_read_input_tokens", 0) if usage_obj else 0
+        raw_cache_create = getattr(usage_obj, "cache_creation_input_tokens", 0) if usage_obj else 0
+        cached_tok = raw_cache_read if isinstance(raw_cache_read, int) else 0
+        cache_create_tok = raw_cache_create if isinstance(raw_cache_create, int) else 0
+        usage = TokenUsage(
+            input_tokens=in_tok,
+            output_tokens=out_tok,
+            total_tokens=in_tok + out_tok,
+            cached_tokens=cached_tok,
+            cache_creation_tokens=cache_create_tok,
+        )
+        cost = self.calculate_cost(usage.input_tokens, usage.output_tokens) + (
+            self.calculate_cost(cached_tok, 0) * 0.1
+        )
 
         return ModelResponse(
             content=content,
@@ -181,8 +193,20 @@ class ClaudeClient(BaseModelClient):
         usage_obj = getattr(message, "usage", None)
         in_tok = getattr(usage_obj, "input_tokens", 0) if usage_obj else 0
         out_tok = getattr(usage_obj, "output_tokens", 0) if usage_obj else 0
-        usage = TokenUsage(input_tokens=in_tok, output_tokens=out_tok, total_tokens=in_tok + out_tok)
-        cost = self.calculate_cost(usage.input_tokens, usage.output_tokens)
+        raw_cache_read = getattr(usage_obj, "cache_read_input_tokens", 0) if usage_obj else 0
+        raw_cache_create = getattr(usage_obj, "cache_creation_input_tokens", 0) if usage_obj else 0
+        cached_tok = raw_cache_read if isinstance(raw_cache_read, int) else 0
+        cache_create_tok = raw_cache_create if isinstance(raw_cache_create, int) else 0
+        usage = TokenUsage(
+            input_tokens=in_tok,
+            output_tokens=out_tok,
+            total_tokens=in_tok + out_tok,
+            cached_tokens=cached_tok,
+            cache_creation_tokens=cache_create_tok,
+        )
+        cost = self.calculate_cost(usage.input_tokens, usage.output_tokens) + (
+            self.calculate_cost(cached_tok, 0) * 0.1
+        )
 
         return ModelResponse(
             content=content,
@@ -274,8 +298,20 @@ class ClaudeClient(BaseModelClient):
         usage_obj = getattr(message, "usage", None)
         in_tok = getattr(usage_obj, "input_tokens", 0) if usage_obj else 0
         out_tok = getattr(usage_obj, "output_tokens", 0) if usage_obj else 0
-        usage = TokenUsage(input_tokens=in_tok, output_tokens=out_tok, total_tokens=in_tok + out_tok)
-        cost = self.calculate_cost(usage.input_tokens, usage.output_tokens)
+        raw_cache_read = getattr(usage_obj, "cache_read_input_tokens", 0) if usage_obj else 0
+        raw_cache_create = getattr(usage_obj, "cache_creation_input_tokens", 0) if usage_obj else 0
+        cached_tok = raw_cache_read if isinstance(raw_cache_read, int) else 0
+        cache_create_tok = raw_cache_create if isinstance(raw_cache_create, int) else 0
+        usage = TokenUsage(
+            input_tokens=in_tok,
+            output_tokens=out_tok,
+            total_tokens=in_tok + out_tok,
+            cached_tokens=cached_tok,
+            cache_creation_tokens=cache_create_tok,
+        )
+        cost = self.calculate_cost(usage.input_tokens, usage.output_tokens) + (
+            self.calculate_cost(cached_tok, 0) * 0.1
+        )
 
         return ModelResponse(
             content=content,
@@ -383,8 +419,20 @@ class ClaudeClient(BaseModelClient):
         usage_obj = getattr(message, "usage", None)
         in_tok = getattr(usage_obj, "input_tokens", 0) if usage_obj else 0
         out_tok = getattr(usage_obj, "output_tokens", 0) if usage_obj else 0
-        usage = TokenUsage(input_tokens=in_tok, output_tokens=out_tok, total_tokens=in_tok + out_tok)
-        cost = self.calculate_cost(usage.input_tokens, usage.output_tokens)
+        raw_cache_read = getattr(usage_obj, "cache_read_input_tokens", 0) if usage_obj else 0
+        raw_cache_create = getattr(usage_obj, "cache_creation_input_tokens", 0) if usage_obj else 0
+        cached_tok = raw_cache_read if isinstance(raw_cache_read, int) else 0
+        cache_create_tok = raw_cache_create if isinstance(raw_cache_create, int) else 0
+        usage = TokenUsage(
+            input_tokens=in_tok,
+            output_tokens=out_tok,
+            total_tokens=in_tok + out_tok,
+            cached_tokens=cached_tok,
+            cache_creation_tokens=cache_create_tok,
+        )
+        cost = self.calculate_cost(usage.input_tokens, usage.output_tokens) + (
+            self.calculate_cost(cached_tok, 0) * 0.1
+        )
 
         return ModelResponse(
             content="".join(text_parts),

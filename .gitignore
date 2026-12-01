@@ -43,6 +43,11 @@ outputs/needs_review/*
 !outputs/needs_review/.gitkeep
 outbox/*
 !outbox/.gitkeep
+memory_store/artifacts/*
+!memory_store/artifacts/.gitkeep
+memory_store/sessions/*
+!memory_store/sessions/.gitkeep
+memory_store/customers/*.json
 data/chroma_db/
 data/chroma_db_v2/
 

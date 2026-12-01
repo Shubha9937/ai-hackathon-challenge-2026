@@ -36,6 +36,8 @@ class TokenUsage(BaseModel):
     input_tokens: int = Field(default=0, description="Tokens in prompt/input")
     output_tokens: int = Field(default=0, description="Tokens generated in output")
     total_tokens: int = Field(default=0, description="Sum of input and output tokens")
+    cached_tokens: int = Field(default=0, description="Cached prompt prefix tokens read at discounted rate")
+    cache_creation_tokens: int = Field(default=0, description="Tokens written into prompt cache")
 
 
 class ModelResponse(BaseModel):

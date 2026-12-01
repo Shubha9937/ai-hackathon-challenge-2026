@@ -187,10 +187,16 @@ tests/test_models.py ........                                            [100%]
 - **Observation:** With just 2 MCP servers (23 tools total: 7 Meridian + 16 Filesystem), Step 1 consumed **`3,064` input tokens** before any multi-turn history or tool outputs accumulated (compared to `1,629` tokens with 7 tools in Challenge 7). Extrapolated from our measured average of **910.2 JSON chars/schema**, 50+ tools across 5 MCP servers consumes **~11,377 schema tokens alone** (~11,877+ tokens before the user types a word!).
 - **Finding:** Connecting 5+ MCP servers (50+ tools) balloons initial prompt size and per-step input token cost linearly, and raw tool outputs stay in conversation history across turns. This motivates **Challenge 9: Context Engineering and Memory** (budget meter, tool-result hygiene, compaction, tools-on-demand, scratchpad, and long-term memory).
 
+### Experiment 13: Challenge 9 60-Step Benchmark, Live Cross-Session Recall & Break-It (Ch 9 -> Ch 10)
+- **60-Step Benchmark:** Compaction triggered 3 times (steps 21, 39, 56). Final output preserved `[MERIDIAN-STEP1-RULE-99]`. Step 50 tokens stayed flat at **`3,443`** vs **`44,189`** naive (`-92.2%`), and total 60-step cost dropped **`90.6%`** (`$4.7541 -> $0.4458` with `41,949` cached tokens).
+- **Live Cross-Session Recall (`yesterday` -> `today2`, `gpt-6.2-sol`):** Session 1 stored `preferred_courier: Old Dominion Liftgate Only`. Session 2 ran 5 steps (`$0.027919`, `12,665` in / `6,699` cached, `-84.1%` cost), spilled `get_order` to `art_0002_get_order.txt`, survived 1 compaction via `notes.md`, recalled the stored preference, and flagged `FedEx Freight` vs `Old Dominion` on `ORD-2026-1008`.
+- **Gotcha Discovered Live:** Initial `today` run hit `repeated_tool_call` on Step 4 when the model re-read `read_customer_memory` after compaction cleared Step 1's raw output. Clearing `call_counts` upon compaction resolved it cleanly.
+- **Break-It Finding (Next -> Challenge 10 Harness):** Even with tight context and long-term memory, Desk lacks destructive tool permission hooks, isolated execution sandboxing, durable crash-resumable JSONL event logs, and `SKILL.md` / `AGENTS.md` progressive disclosure.
+
 ---
 
-## 5. Future Roadmap & Readiness for Challenges 9–15
+## 5. Future Roadmap & Readiness for Challenges 10–15
 
 The current architecture prepares Desk directly for production longevity and governance:
-- **Challenge 9 (Context Engineering and Memory):** Add token budget breakdowns, file-backed tool-result truncation/pagination, history compaction, on-demand tool search (instead of preloading all 23+ MCP tools), `notes.md` scratchpad, long-term per-customer memory, and prompt caching.
-- **Challenge 10+ (Harness, Durable Workflows, Multi-Agent, Evals & Security):** Layer permission policies, hooks, container sandboxing, skills, durable human approvals, and parallel subagent audits.
+- **Challenge 10 (Agent Harness Engineering):** Add policy permission rules (`PreToolUse`/`PostToolUse` hooks), `AGENTS.md` & `SKILL.md` progressive disclosure, container/workspace sandboxing, and crash-resumable `--resume` JSONL sessions.
+- **Challenges 11–15 (Durable Workflows, Multi-Agent, Evals & Security):** Layer human-in-the-loop approval pauses, parallel subagent audits, golden evaluation harnesses, and prompt-injection/production hardening.
