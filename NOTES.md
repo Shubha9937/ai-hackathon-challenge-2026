@@ -193,10 +193,17 @@ tests/test_models.py ........                                            [100%]
 - **Gotcha Discovered Live:** Initial `today` run hit `repeated_tool_call` on Step 4 when the model re-read `read_customer_memory` after compaction cleared Step 1's raw output. Clearing `call_counts` upon compaction resolved it cleanly.
 - **Break-It Finding (Next -> Challenge 10 Harness):** Even with tight context and long-term memory, Desk lacks destructive tool permission hooks, isolated execution sandboxing, durable crash-resumable JSONL event logs, and `SKILL.md` / `AGENTS.md` progressive disclosure.
 
+### Experiment 14: Challenge 10 Harness Gates, Sandbox Jail, SIGKILL Resume & Break-It (Ch 10 -> Ch 11)
+- **Permission Gate:** `cleanup_orders` under `ask-on-write` (`--non-interactive`) stopped immediately at `[PERMISSION GATE]` (`approved=False`), and `refund > ₹10,000` is denied even under `auto` mode.
+- **Sandbox Isolation (`desk sandbox-check`):** Host Docker socket is permission-denied for `sp`, so `CodeSandbox` engaged `isolated_python` (`python -I`, scrubbed env, resource caps, blocked `socket`/`urllib`/`subprocess`, path jail). Mounted workdir writes succeeded; `open('/home/sp/.env')` and `urllib.request.urlopen('https://example.com')` both raised `PermissionError`.
+- **Live Skill + Sandbox + Resume (`ch10_skill_sandbox`):** Loaded `monthly-order-report`, counted `25 Valves` SKUs in staged `catalog.csv`, executed `monthly_report.py` (`52` orders / `$610,798.72` for `2026-10`), stopped at Step 6, then `--resume ch10_skill_sandbox` replayed 35 JSONL events, ran `verify_work`, triggered compaction (`3,377 -> 2,418`), and finished cleanly (`$0.045079`, `11,597` cached tokens).
+- **OS `kill -9` & Skill Removal:** Pytest verified `os.kill(pid, signal.SIGKILL)` mid-run recovery via `--resume`, mid-step pending tool call repair, and deleting `monthly-order-report/` removing the skill with zero code changes.
+- **Break-It Finding (Next -> Challenge 11 Durable Workflows + HITL):** Terminal `ask` prompts block synchronously on `input()` (useless when manager approval takes 24h), and free-roaming loops can reorder side effects (e.g., drafting/notifying before approval). Business-critical processes need explicit workflow graphs, checkpoints, async interrupt/resume, and idempotency keys.
+
 ---
 
-## 5. Future Roadmap & Readiness for Challenges 10–15
+## 5. Future Roadmap & Readiness for Challenges 11–15
 
 The current architecture prepares Desk directly for production longevity and governance:
-- **Challenge 10 (Agent Harness Engineering):** Add policy permission rules (`PreToolUse`/`PostToolUse` hooks), `AGENTS.md` & `SKILL.md` progressive disclosure, container/workspace sandboxing, and crash-resumable `--resume` JSONL sessions.
-- **Challenges 11–15 (Durable Workflows, Multi-Agent, Evals & Security):** Layer human-in-the-loop approval pauses, parallel subagent audits, golden evaluation harnesses, and prompt-injection/production hardening.
+- **Challenge 11 (Durable Workflows + Human in the Loop):** Model the refund workflow as a checkpointed state graph with parallel fraud/policy checks, evaluator-optimiser email drafting, durable multi-hour human interrupt/resume (approve/reject/edit amount), idempotency keys, and full timeline inspection.
+- **Challenges 12–15 (Multi-Agent, Evals & Security):** Layer parallel subagent audits (A2A), OpenTelemetry + 50-task golden eval regression CI, red-team prompt-injection defense, and production gateway/multi-tenant service isolation.

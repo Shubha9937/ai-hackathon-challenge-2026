@@ -310,9 +310,56 @@ Testing Challenge 9 on autonomous long-running sessions exposes why context mana
 
 ---
 
+## Challenge 10: Build the Agent Harness
+
+**Directory:** `challenges/ch10_harness/`
+
+An agent is the model **plus its harness**. Challenge 10 builds the governance and runtime reliability layer around Desk's context-engineered loop so long-running or mutating tasks are controlled, auditable, sandboxed, modular, and crash-resumable.
+
+### 1. Core Architectural Components
+1. **Tool Permission Policy Engine (`permissions.py`):**
+   - Evaluates every tool call as `allow`, `ask`, or `deny` across three modes: `read-only`, `ask-on-write`, and `auto`.
+   - Supports argument-level safety rules evaluated ahead of mode defaults (for example, `refund` with `amount > 10000` is unconditionally `deny`, while `cancel_order`, `cleanup_orders`, and `refund <= ₹10,000` trigger `ask` under `ask-on-write`).
+2. **Lifecycle Hooks (`hooks.py`):**
+   - `AuditLogHook`: appends redacted `pre_tool`, `post_tool`, `permission`, and `on_stop` telemetry to `harness_store/sessions/<session_id>/audit.jsonl`.
+   - `VerifyBeforeFinishHook`: intercepts completion (`on_stop`) to verify any drafted outbox email references a real order ID present in `data/orders.db` and confirms self-verification checks passed after mutating/code actions.
+3. **Isolated Code-Execution Sandbox (`sandbox.py`):**
+   - Exposes `run_python` running code with **no network access by default** (`allow_network=False`) inside a **single mounted working directory** (`harness_store/workdirs/<session_id>`).
+   - Uses Docker (`--network none --read-only --cap-drop ALL -v <workdir>:/workspace`) when the Docker daemon is reachable, falling back seamlessly to an isolated Python subprocess (`python -I`) with OS resource limits, disabled socket/urllib/subprocess APIs, and strict path-jailing blocking user `$HOME` and sensitive host paths (`/etc`, `.env`).
+4. **Progressive Disk-Based Skills (`skills.py` & `skills/`):**
+   - Dynamically discovers `skills/<name>/SKILL.md` folders at runtime (`delay-apology` with `check_apology.py`, `monthly-order-report` with `monthly_report.py`).
+   - Only a one-line summary per skill enters the initial system prompt; full manuals load via `load_skill`, and deleting any skill folder immediately removes the capability with zero code changes.
+5. **Project Instructions (`AGENTS.md`) & Self-Verification (`harness_tools.py`):**
+   - `AGENTS.md` is loaded at startup and supports appending learned rules (`desk rules add "..."`) instead of endlessly inflating prompt templates.
+   - `verify_work` validates drafted emails and sandbox artifacts prior to completion.
+6. **Durable JSONL Sessions & `--resume <id>` (`sessions.py`, `agent.py`, `desk.py`):**
+   - Every turn, assistant message, permission decision, tool result, compaction, and hook block is flushed and `fsync`ed to `harness_store/sessions/<session_id>/events.jsonl`.
+   - `desk run --resume <id>` replays `events.jsonl`, repairs interrupted tool boundaries or partial trailing lines caused by `kill -9`, restores activated tools/counters, and finishes cleanly.
+
+### 2. Verified Live & Automated Results
+- **Permission Gate (`"Clean up the test orders"`):** Under `ask-on-write` (`--non-interactive`), invoking `cleanup_orders` hit `[PERMISSION GATE] action=ask | approved=False` with zero database rows deleted (`ch10_perm_gate` audit trail).
+- **Sandbox Isolation (`desk sandbox-check`):** Working-directory writes succeeded (`ok=True`), while `open('/home/sp/.env')` and `urllib.request.urlopen('https://example.com')` both raised `PermissionError` (`ok=False`).
+- **Live Skill + Sandbox + Crash-Resume (`ch10_skill_sandbox` -> `--resume ch10_skill_sandbox`):** Loaded `monthly-order-report` on demand, analyzed staged `catalog.csv` in sandboxed Python (`25 Valves` SKUs), ran `monthly_report.py` (`52 orders`, `$610,798.72` revenue for `2026-10`), stopped cleanly at Step 6 (`max_steps`), and **resumed** across 35 replayed JSONL events to run `verify_work`, trigger compaction at Step 8 (`3,377 -> 2,418` tokens), and complete cleanly (`$0.045079` total, `11,597` cached tokens).
+- **OS `kill -9` (`SIGKILL`) & Skill Deletion Tests:** Automated pytest verified real `os.kill(pid, signal.SIGKILL)` recovery via `--resume` and confirmed `shutil.rmtree()` on `monthly-order-report` removes the skill immediately with zero code edits.
+
+### 3. Stretch Note: Custom Harness vs. Off-the-Shelf Harness SDKs
+Compared to adopting **Claude Agent SDK**, **OpenAI Agents SDK**, or **Google ADK** directly:
+- **Gained for free with SDKs:** built-in streaming/retry plumbing, managed tool loops, session stores, and native provider caching/handoff ergonomics.
+- **Given up vs. our custom Challenge 10 harness:** cross-provider neutrality (`gpt-6.2-sol` and `claude-sonnet-5-5` behind one identical policy/hook/JSONL format), deterministic `VerifyBeforeFinishHook` + argument-threshold policies owned cleanly in application code, and full visibility into every byte logged in `events.jsonl` and `audit.jsonl`.
+
+---
+
+## The "Break It" Laboratory: Autonomous Loops Cannot Govern Stateful Multi-Day Workflows
+
+Challenge 10 wraps Desk in strong single-run runtime protections, yet two structural gaps remain (**Challenge 11: Durable Workflows + Human in the Loop**):
+1. **Blocking Terminal `ask` Prompts Cannot Span Hours or Days:** A refund above ₹5,000 requiring a manager's approval tomorrow cannot sit blocked on a local CLI `input()` terminal prompt—process restarts, deploys, or network timeouts kill pending synchronous prompts.
+2. **Non-Deterministic Step Ordering:** Across 10 repeated runs of the same multi-step refund task, an autonomous ReAct loop can choose different tool sequences—even accidentally drafting or notifying the customer *before* collecting fraud checks or manager approval unless deterministic graph control flow enforces exact execution ordering and idempotency keys.
+
+---
+
 ## Engineering Gotchas & Solutions Log
 
-Here are the real engineering problems encountered and solved across Challenges 1 through 9:
+Here are the real engineering problems encountered and solved across Challenges 1 through 10:
 
 | Issue | Root Cause | Solution Implemented |
 | :--- | :--- | :--- |
@@ -331,6 +378,7 @@ Here are the real engineering problems encountered and solved across Challenges 
 | **MCP `2026-07-28` Stateless Streamable HTTP Headers & Scope Errors** | Stateless `2026-07-28` HTTP requests require `MCP-Method`, `MCP-Name`, `MCP-Protocol-Version: 2026-07-28`, and `_meta` envelope keys; plain `PermissionError` inside MCP tools got masked to generic error text. | Included full `2026-07-28` envelope headers and raised `mcp.server.mcpserver.exceptions.ToolError` for explicit scope violation messages (`requires 'write' scope`). |
 | **Post-Compaction Duplicate-Call False Positive** | After `ContextCompactor` dropped Step 1's `read_customer_memory` output, the model legitimately re-read customer memory in Step 4, tripping `max_repeated_calls=2`. | Cleared `call_counts` whenever `compacted_this_step=True` in `challenges/ch09_context_memory/agent.py` because pre-compaction tool outputs are no longer in the window. |
 | **`MagicMock` Nested Objects in Rate & Cache Telemetry** | Unit tests mocking `client.settings` or SDK `cached_tokens` produced `MagicMock` instances instead of `int`/`Settings`, causing `TypeError` on arithmetic. | Added strict `isinstance(..., int)` and `isinstance(..., Settings)` guards across `models/gpt_client.py`, `models/claude_client.py`, and `ch09_context_memory/agent.py`. |
+| **Skill Script Relative DB Discovery & `write_scratchpad` Self-Verify Loop** | `monthly_report.py` sat 6 levels deep inside `skills/*/scripts/`, missing `data/orders.db` when invoked via default cwd, and treating `write_scratchpad` as a side-effect blocked read-only permission explanations. | Updated skill scripts to walk `Path(__file__).resolve().parents` to locate `data/orders.db`, and scoped `MUTATING_OR_EFFECT_TOOLS` strictly to external drafts, DB mutations, and sandbox code execution. |
 
 ---
 
@@ -436,7 +484,24 @@ python -m challenges.ch09_context_memory.desk memory list
 python -m challenges.ch09_context_memory.desk memory read "Apex Industrial Corp"
 
 # -------------------------------------------------------------
-# Test Suite (All 109 Tests, $0 cost, offline)
+# Challenge 10: Build the Agent Harness
+# -------------------------------------------------------------
+# 1. Inspect progressive skill folders and AGENTS.md project rules
+python -m challenges.ch10_harness.desk skills list
+python -m challenges.ch10_harness.desk rules show
+
+# 2. Verify isolated code sandbox blocks home directory & network
+python -m challenges.ch10_harness.desk sandbox-check
+
+# 3. Verify destructive command is stopped at permission gate
+python -m challenges.ch10_harness.desk run --session-id ch10_perm_gate --non-interactive --mode ask-on-write "Clean up the test orders"
+
+# 4. Run skill + staged sandbox task and resume any killed/paused session by ID
+python -m challenges.ch10_harness.desk run --session-id ch10_demo --mode ask-on-write "Generate a monthly order report for 2026-10 using the relevant skill, and check catalog.csv in sandboxed Python."
+python -m challenges.ch10_harness.desk run --resume ch10_demo
+
+# -------------------------------------------------------------
+# Test Suite (All 117 Tests, $0 cost, offline)
 # -------------------------------------------------------------
 python -m pytest tests/ -v
 ```

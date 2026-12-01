@@ -48,6 +48,10 @@ memory_store/artifacts/*
 memory_store/sessions/*
 !memory_store/sessions/.gitkeep
 memory_store/customers/*.json
+harness_store/sessions/*
+!harness_store/sessions/.gitkeep
+harness_store/workdirs/*
+!harness_store/workdirs/.gitkeep
 data/chroma_db/
 data/chroma_db_v2/
 

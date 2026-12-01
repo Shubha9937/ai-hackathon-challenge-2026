@@ -2,7 +2,7 @@
 
 An agentic AI engineering project implementing **Desk**, an intelligent customer operations assistant for **Meridian Supply Co.**, a premier B2B industrial distributor of valves, pumps, piping, flanges, gaskets, hardware, instrumentation, and plant safety gear.
 
-This repository implements the foundational architecture and **Challenges 1 through 9** of the *Agentic AI Engineering: 15 Progressive Coding Challenges*. The system is engineered to be clean, modular, and extensible, providing a solid foundation for future challenges (10–15) without restructuring existing core components.
+This repository implements the foundational architecture and **Challenges 1 through 10** of the *Agentic AI Engineering: 15 Progressive Coding Challenges*. The system is engineered to be clean, modular, and extensible, providing a solid foundation for future challenges (11–15) without restructuring existing core components.
 
 ---
 
@@ -76,15 +76,27 @@ ai-hackathon-2026/
 │   │   ├── agent.py             # Zero-hardcoded-tools MCP ReAct agent loop
 │   │   └── desk.py              # MCP CLI (`discover`, `serve`, `run`, `ask`)
 │   │
-│   └── ch09_context_memory/
+│   ├── ch09_context_memory/
+│   │   ├── __init__.py
+│   │   ├── budget.py            # Per-step token budget meter & Before/After cost table
+│   │   ├── hygiene.py           # File-backed artifact spilling & `read_artifact` pagination
+│   │   ├── compactor.py         # Goal-preserving history compactor & `notes.md` scratchpad
+│   │   ├── memory_store.py      # Long-term per-customer memory & PII/secret write guard
+│   │   ├── tool_loader.py       # On-demand tool activation via `search_tools`
+│   │   ├── agent.py             # Context-engineered ReAct loop + 60-step benchmark
+│   │   └── desk.py              # CLI (`run`, `ask`, `benchmark`, `memory`)
+│   │
+│   └── ch10_harness/
 │       ├── __init__.py
-│       ├── budget.py            # Per-step token budget meter & Before/After cost table
-│       ├── hygiene.py           # File-backed artifact spilling & `read_artifact` pagination
-│       ├── compactor.py         # Goal-preserving history compactor & `notes.md` scratchpad
-│       ├── memory_store.py      # Long-term per-customer memory & PII/secret write guard
-│       ├── tool_loader.py       # On-demand tool activation via `search_tools`
-│       ├── agent.py             # Context-engineered ReAct loop + 60-step benchmark
-│       └── desk.py              # CLI (`run`, `ask`, `benchmark`, `memory`)
+│       ├── permissions.py       # Per-tool `allow`/`ask`/`deny` + argument rules & modes
+│       ├── hooks.py             # `AuditLogHook` & `VerifyBeforeFinishHook` callbacks
+│       ├── sandbox.py           # Network-disabled isolated Python/Docker execution sandbox
+│       ├── skills.py            # Progressive folder-based `SKILL.md` loader & script runner
+│       ├── skills/              # `delay-apology/` & `monthly-order-report/` skills + scripts
+│       ├── sessions.py          # Fsynced append-only JSONL log & `--resume <id>` state recovery
+│       ├── harness_tools.py     # `verify_work`, `run_python`, gated writes & `AGENTS.md` loader
+│       ├── agent.py             # Full governed harness ReAct loop
+│       └── desk.py              # Harness CLI (`run`, `--resume`, `skills`, `rules`, `sandbox-check`)
 │
 ├── data/
 │   ├── catalog.csv              # 200 industrial supply items (MS-XXX-YYYY SKU format)
@@ -100,7 +112,7 @@ ai-hackathon-2026/
 │   ├── ch03/                    # extracted_orders.jsonl & evaluation_report.json
 │   └── needs_review/            # Failed/unresolved extractions routed for human review
 │
-├── tests/                       # Pytest test suite (109 automated tests)
+├── tests/                       # Pytest test suite (117 automated tests)
 │   ├── test_models.py
 │   ├── test_ch01.py
 │   ├── test_ch02.py
@@ -110,7 +122,8 @@ ai-hackathon-2026/
 │   ├── test_ch06.py
 │   ├── test_ch07.py
 │   ├── test_ch08.py
-│   └── test_ch09.py
+│   ├── test_ch09.py
+│   └── test_ch10.py
 │
 ├── docs/                        # Architecture & reference documentation
 │   └── WALKTHROUGH.md           # Comprehensive handbook & step-by-step challenge walkthrough
@@ -393,6 +406,23 @@ python -m challenges.ch09_context_memory.desk run --session-id today --threshold
 
 ---
 
+### Challenge 10 – Build the Agent Harness
+1. Inspect installed skills, `AGENTS.md` project rules, and isolated sandbox guarantees:
+```bash
+python -m challenges.ch10_harness.desk skills list
+python -m challenges.ch10_harness.desk rules show
+python -m challenges.ch10_harness.desk sandbox-check
+```
+
+2. Run governed sessions, test permission gates, and resume killed/paused sessions by ID:
+```bash
+python -m challenges.ch10_harness.desk run --session-id perm_gate --non-interactive --mode ask-on-write "Clean up the test orders"
+python -m challenges.ch10_harness.desk run --session-id ch10_demo "Generate a monthly order report for 2026-10 using the relevant skill."
+python -m challenges.ch10_harness.desk run --resume ch10_demo
+```
+
+---
+
 ## Running Tests
 
 Execute the full Pytest suite:
@@ -400,7 +430,7 @@ Execute the full Pytest suite:
 python -m pytest tests/ -v
 ```
 
-The test suite runs 109 comprehensive tests across all components without needing live API keys:
+The test suite runs 117 comprehensive tests across all components without needing live API keys:
 - Model client configuration and missing variable validation.
 - OpenAI Responses API and AnthropicFoundry Messages API mock integrations.
 - Exponential backoff retry logic on rate limits (429) and transient errors (500, timeouts).
@@ -413,4 +443,5 @@ The test suite runs 109 comprehensive tests across all components without needin
 - Custom ReAct loop, `search_orders`, `draft_email` outbox, per-step tracing, and all 4 stop conditions (`max_steps`, `budget_exceeded`, `timeout`, `repeated_tool_call`) for Challenge 7.
 - MCP `meridian-ops` server (tools/resources/prompts), stateless `2026-07-28` Streamable HTTP auth & read/write scope enforcement, third-party `filesystem` stdio discovery, and zero-hardcoded-tools MCP agent for Challenge 8.
 - Per-step token budget meter, file-backed tool-result pagination, goal-preserving compaction, `notes.md` scratchpad, on-demand tool loading, PII-guarded customer memory, prompt caching telemetry, and 60-step flat-token verification for Challenge 9.
+- Tool permission engine (`allow`/`ask`/`deny` + argument rules), `AuditLogHook` & `VerifyBeforeFinishHook`, isolated code sandbox (`no-network`, mounted workdir), dynamic `SKILL.md` folders, `AGENTS.md` project rules, and `SIGKILL`-resumable `--resume <id>` JSONL sessions for Challenge 10.
 
