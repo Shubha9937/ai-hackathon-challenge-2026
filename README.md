@@ -2,7 +2,7 @@
 
 An agentic AI engineering project implementing **Desk**, an intelligent customer operations assistant for **Meridian Supply Co.**, a premier B2B industrial distributor of valves, pumps, piping, flanges, gaskets, hardware, instrumentation, and plant safety gear.
 
-This repository implements the foundational architecture and **Challenges 1, 2, 3, 4, and 5** of the *Agentic AI Engineering: 15 Progressive Coding Challenges*. The system is engineered to be clean, modular, and extensible, providing a solid foundation for future challenges (6–15) without restructuring existing core components.
+This repository implements the foundational architecture and **Challenges 1 through 6** of the *Agentic AI Engineering: 15 Progressive Coding Challenges*. The system is engineered to be clean, modular, and extensible, providing a solid foundation for future challenges (7–15) without restructuring existing core components.
 
 ---
 
@@ -46,15 +46,21 @@ ai-hackathon-2026/
 │   │   ├── vector_store.py      # ChromaDB vector store with offline ONNX MiniLM & idempotent ingest
 │   │   └── desk.py              # Grounded Q&A CLI (ingest, ask, --debug) with refusal guardrails
 │   │
-│   └── ch05_advanced_rag/
+│   ├── ch05_advanced_rag/
+│   │   ├── __init__.py
+│   │   ├── chunker.py           # Structure-aware heading chunker with table preservation & catalog indexing
+│   │   ├── bm25.py              # Pure-Python BM25Okapi lexical engine for exact SKU & currency tokens
+│   │   ├── hybrid_search.py     # Dense vector + BM25 search with Reciprocal Rank Fusion (RRF)
+│   │   ├── reranker.py          # Temporal metadata filter (2025 over 2024) & cross-feature reranker
+│   │   ├── query_rewriter.py    # Query reformulation for conversational follow-ups
+│   │   ├── evaluator.py         # 40-question golden evaluation set runner & 5-step ablation table
+│   │   └── desk.py              # Advanced RAG CLI (ingest, ask, ablate, eval)
+│   │
+│   └── ch06_tool_calling/
 │       ├── __init__.py
-│       ├── chunker.py           # Structure-aware heading chunker with table preservation & catalog indexing
-│       ├── bm25.py              # Pure-Python BM25Okapi lexical engine for exact SKU & currency tokens
-│       ├── hybrid_search.py     # Dense vector + BM25 search with Reciprocal Rank Fusion (RRF)
-│       ├── reranker.py          # Temporal metadata filter (2025 over 2024) & cross-feature reranker
-│       ├── query_rewriter.py    # Query reformulation for conversational follow-ups
-│       ├── evaluator.py         # 40-question golden evaluation set runner & 5-step ablation table
-│       └── desk.py              # Advanced RAG CLI (ingest, ask, ablate, eval)
+│       ├── calculator.py        # Safe AST-based arithmetic expression evaluator (no eval)
+│       ├── tools.py             # Pydantic-validated tools (DB, catalog, stock, math, policy RAG)
+│       └── desk.py              # Single-round tool calling orchestrator & CLI (--debug, --vague-tool)
 │
 ├── data/
 │   ├── catalog.csv              # 200 industrial supply items (MS-XXX-YYYY SKU format)
@@ -69,13 +75,14 @@ ai-hackathon-2026/
 │   ├── ch03/                    # extracted_orders.jsonl & evaluation_report.json
 │   └── needs_review/            # Failed/unresolved extractions routed for human review
 │
-├── tests/                       # Pytest test suite (62 automated tests)
+├── tests/                       # Pytest test suite (83 automated tests)
 │   ├── test_models.py
 │   ├── test_ch01.py
 │   ├── test_ch02.py
 │   ├── test_ch03.py
 │   ├── test_ch04.py
-│   └── test_ch05.py
+│   ├── test_ch05.py
+│   └── test_ch06.py
 │
 ├── docs/                        # Architecture & reference documentation
 │   └── WALKTHROUGH.md           # Comprehensive handbook & step-by-step challenge walkthrough
@@ -295,6 +302,24 @@ python -m challenges.ch05_advanced_rag.desk ask "What is the return window and r
 
 ---
 
+### Challenge 6 – Tool Calling (Live DB, Catalog, Calculator & Policy RAG)
+1. Look up live order status and line items from `data/orders.db`:
+```bash
+python -m challenges.ch06_tool_calling.desk ask --debug "What is the current status, carrier, and line items for order ORD-2026-1008?"
+```
+
+2. Perform deterministic arithmetic using the safe AST calculator (supports parallel tool calls in one round):
+```bash
+python -m challenges.ch06_tool_calling.desk ask --debug "What is a 12% bulk discount and final net total on 340 units at 1875 each?"
+```
+
+3. Gracefully handle unknown order IDs via structured error payloads:
+```bash
+python -m challenges.ch06_tool_calling.desk ask --debug "Where is order MS-10422 right now?"
+```
+
+---
+
 ## Running Tests
 
 Execute the full Pytest suite:
@@ -302,7 +327,7 @@ Execute the full Pytest suite:
 python -m pytest tests/ -v
 ```
 
-The test suite runs 62 comprehensive tests across all components without needing live API keys:
+The test suite runs 83 comprehensive tests across all components without needing live API keys:
 - Model client configuration and missing variable validation.
 - OpenAI Responses API and AnthropicFoundry Messages API mock integrations.
 - Exponential backoff retry logic on rate limits (429) and transient errors (500, timeouts).
@@ -311,4 +336,5 @@ The test suite runs 62 comprehensive tests across all components without needing
 - Pydantic schema validation, SKU discipline, repair feedback loop, and needs_review escalation for Challenge 3.
 - Document chunking, citations, and negative refusal guardrails for Challenge 4.
 - Structure-aware chunking, BM25 tokenizer, RRF hybrid fusion, temporal metadata filtering, query rewriting, and ablation metrics for Challenge 5.
+- Safe AST arithmetic calculator, Pydantic tool validation, parallel tool execution, and GPT/Claude native tool-calling adapters for Challenge 6.
 

@@ -13,6 +13,8 @@ from models.base_client import (
     ModelTransientError,
     StreamChunk,
     TokenUsage,
+    ToolCall,
+    ToolDefinition,
     UnsupportedCapabilityError,
 )
 from models.gpt_client import GPTClient
@@ -46,6 +48,8 @@ __all__ = [
     "BaseModelClient",
     "ChatMessage",
     "TokenUsage",
+    "ToolCall",
+    "ToolDefinition",
     "ModelResponse",
     "StreamChunk",
     "ModelClientError",

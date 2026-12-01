@@ -18,6 +18,8 @@ from models.base_client import (
     ModelTimeoutError,
     ModelTransientError,
     TokenUsage,
+    ToolCall,
+    ToolDefinition,
     UnsupportedCapabilityError,
 )
 
@@ -282,6 +284,117 @@ class ClaudeClient(BaseModelClient):
             model=self.model_name,
             provider=self.provider_name,
             cost_usd=cost,
+            raw_response=message,
+        )
+
+    def chat_with_tools(
+        self,
+        messages: List[ChatMessage],
+        tools: List[ToolDefinition],
+        system: Optional[str] = None,
+        max_tokens: Optional[int] = None,
+        temperature: Optional[float] = None,
+    ) -> ModelResponse:
+        """Send messages and tool schemas via Messages API, parsing tool_use blocks."""
+        start_time = time.perf_counter()
+
+        formatted_messages: list[dict[str, Any]] = []
+        for msg in messages:
+            if msg.role == "user":
+                formatted_messages.append({"role": "user", "content": msg.content})
+            elif msg.role == "assistant":
+                blocks: list[dict[str, Any]] = []
+                if msg.content:
+                    blocks.append({"type": "text", "text": msg.content})
+                if msg.tool_calls:
+                    for tc in msg.tool_calls:
+                        blocks.append({
+                            "type": "tool_use",
+                            "id": tc.id,
+                            "name": tc.name,
+                            "input": tc.arguments,
+                        })
+                formatted_messages.append({"role": "assistant", "content": blocks or msg.content})
+            elif msg.role == "tool":
+                tr_block = {
+                    "type": "tool_result",
+                    "tool_use_id": msg.tool_call_id,
+                    "content": msg.content,
+                    "is_error": msg.is_error,
+                }
+                if (
+                    formatted_messages
+                    and formatted_messages[-1]["role"] == "user"
+                    and isinstance(formatted_messages[-1]["content"], list)
+                ):
+                    formatted_messages[-1]["content"].append(tr_block)
+                else:
+                    formatted_messages.append({"role": "user", "content": [tr_block]})
+
+        formatted_tools = [
+            {
+                "name": t.name,
+                "description": t.description,
+                "input_schema": t.parameters,
+            }
+            for t in tools
+        ]
+
+        def _call() -> Any:
+            params: dict[str, Any] = {
+                "model": self.model_name,
+                "messages": formatted_messages,
+                "tools": formatted_tools,
+                "max_tokens": max_tokens or 4096,
+            }
+            if system:
+                params["system"] = system
+            if temperature is not None:
+                params["temperature"] = temperature
+            return self._client.messages.create(**params)
+
+        message = self._execute_with_retry("chat_with_tools", _call)
+        latency = time.perf_counter() - start_time
+
+        text_parts: List[str] = []
+        parsed_tool_calls: List[ToolCall] = []
+
+        for block in getattr(message, "content", None) or []:
+            block_type = getattr(block, "type", None)
+            if block_type == "text":
+                text_parts.append(getattr(block, "text", ""))
+            elif block_type == "tool_use":
+                raw_input = getattr(block, "input", {})
+                parse_error: Optional[str] = None
+                if isinstance(raw_input, dict):
+                    args = raw_input
+                else:
+                    args = {}
+                    parse_error = f"Expected dict tool input, got {type(raw_input).__name__}"
+                parsed_tool_calls.append(
+                    ToolCall(
+                        id=getattr(block, "id", ""),
+                        name=getattr(block, "name", ""),
+                        arguments=args,
+                        parse_error=parse_error,
+                    )
+                )
+
+        usage_obj = getattr(message, "usage", None)
+        in_tok = getattr(usage_obj, "input_tokens", 0) if usage_obj else 0
+        out_tok = getattr(usage_obj, "output_tokens", 0) if usage_obj else 0
+        usage = TokenUsage(input_tokens=in_tok, output_tokens=out_tok, total_tokens=in_tok + out_tok)
+        cost = self.calculate_cost(usage.input_tokens, usage.output_tokens)
+
+        return ModelResponse(
+            content="".join(text_parts),
+            usage=usage,
+            latency_seconds=latency,
+            model=self.model_name,
+            provider=self.provider_name,
+            cost_usd=cost,
+            tool_calls=parsed_tool_calls,
+            stop_reason=getattr(message, "stop_reason", None),
             raw_response=message,
         )
 

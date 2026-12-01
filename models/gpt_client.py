@@ -20,6 +20,8 @@ from models.base_client import (
     ModelTimeoutError,
     ModelTransientError,
     TokenUsage,
+    ToolCall,
+    ToolDefinition,
     UnsupportedCapabilityError,
 )
 
@@ -279,6 +281,119 @@ class GPTClient(BaseModelClient):
             model=self.model_name,
             provider=self.provider_name,
             cost_usd=cost,
+            raw_response=response,
+        )
+
+    def chat_with_tools(
+        self,
+        messages: List[ChatMessage],
+        tools: List[ToolDefinition],
+        system: Optional[str] = None,
+        max_tokens: Optional[int] = None,
+        temperature: Optional[float] = None,
+    ) -> ModelResponse:
+        """Send messages and tool schemas via Responses API, parsing function calls."""
+        start_time = time.perf_counter()
+
+        formatted_input: list[dict[str, Any]] = []
+        for msg in messages:
+            if msg.role in ("user", "system"):
+                formatted_input.append({"role": msg.role, "content": msg.content})
+            elif msg.role == "assistant":
+                if msg.content:
+                    formatted_input.append({"role": "assistant", "content": msg.content})
+                if msg.tool_calls:
+                    for tc in msg.tool_calls:
+                        formatted_input.append({
+                            "type": "function_call",
+                            "call_id": tc.id,
+                            "name": tc.name,
+                            "arguments": (
+                                tc.raw_arguments
+                                if tc.raw_arguments is not None
+                                else json.dumps(tc.arguments)
+                            ),
+                        })
+            elif msg.role == "tool":
+                formatted_input.append({
+                    "type": "function_call_output",
+                    "call_id": msg.tool_call_id,
+                    "output": msg.content,
+                })
+
+        formatted_tools = [
+            {
+                "type": "function",
+                "name": t.name,
+                "description": t.description,
+                "parameters": t.parameters,
+            }
+            for t in tools
+        ]
+
+        def _call() -> Any:
+            params: dict[str, Any] = {
+                "model": self.model_name,
+                "input": formatted_input,
+                "tools": formatted_tools,
+            }
+            if system:
+                params["instructions"] = system
+            if max_tokens is not None:
+                params["max_output_tokens"] = max_tokens
+            if temperature is not None:
+                params["temperature"] = temperature
+            return self._client.responses.create(**params)
+
+        response = self._execute_with_retry("chat_with_tools", _call)
+        latency = time.perf_counter() - start_time
+
+        content = getattr(response, "output_text", "") or ""
+        parsed_tool_calls: List[ToolCall] = []
+
+        for item in getattr(response, "output", None) or []:
+            item_type = getattr(item, "type", None)
+            if item_type == "function_call":
+                raw_args = getattr(item, "arguments", "{}") or "{}"
+                parse_error: Optional[str] = None
+                parsed_args: dict[str, Any] = {}
+                try:
+                    loaded = json.loads(raw_args)
+                    if isinstance(loaded, dict):
+                        parsed_args = loaded
+                    else:
+                        parse_error = f"Expected JSON object arguments, got {type(loaded).__name__}"
+                except json.JSONDecodeError as err:
+                    parse_error = f"Invalid JSON arguments: {err}"
+
+                parsed_tool_calls.append(
+                    ToolCall(
+                        id=getattr(item, "call_id", None) or getattr(item, "id", ""),
+                        name=getattr(item, "name", ""),
+                        arguments=parsed_args,
+                        raw_arguments=raw_args,
+                        parse_error=parse_error,
+                    )
+                )
+
+        usage_obj = getattr(response, "usage", None)
+        in_tok = getattr(usage_obj, "input_tokens", 0) if usage_obj else 0
+        out_tok = getattr(usage_obj, "output_tokens", 0) if usage_obj else 0
+        tot_tok = getattr(usage_obj, "total_tokens", in_tok + out_tok) if usage_obj else (in_tok + out_tok)
+        usage = TokenUsage(input_tokens=in_tok, output_tokens=out_tok, total_tokens=tot_tok)
+        cost = self.calculate_cost(usage.input_tokens, usage.output_tokens)
+
+        stop_reason = "tool_calls" if parsed_tool_calls else getattr(response, "status", "completed")
+
+        return ModelResponse(
+            content=content,
+            usage=usage,
+            latency_seconds=latency,
+            model=self.model_name,
+            provider=self.provider_name,
+            cost_usd=cost,
+            tool_calls=parsed_tool_calls,
+            stop_reason=stop_reason,
             raw_response=response,
         )
 

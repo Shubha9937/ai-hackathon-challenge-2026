@@ -1,6 +1,6 @@
 # NOTES: AI Hackathon 2026 – Desk
 
-This document records the architectural objectives, implementation decisions, acceptance test results, "break-it" experiments, observations, and forward-looking improvements for Challenges 1, 2, 3, 4, and 5.
+This document records the architectural objectives, implementation decisions, acceptance test results, "break-it" experiments, observations, and forward-looking improvements for Challenges 1, 2, 3, 4, 5, and 6.
 
 ---
 
@@ -47,6 +47,13 @@ This document records the architectural objectives, implementation decisions, ac
 - Index product catalog (`catalog.csv`) to resolve exact SKU queries directly.
 - Produce an Ablation Table demonstrating $\text{Recall}@5 \ge 0.85$.
 
+### Challenge 6 – Tool Calling
+- Implement 5 typed tools with JSON-schema parameters using raw provider SDKs (no frameworks): `get_order(order_id)`, `search_catalog(query, filters)`, `check_stock(sku)`, `calculate(expression)`, and `search_policies(query)` wrapping Challenge 5 hybrid RAG.
+- Validate all incoming tool arguments via Pydantic schemas before execution.
+- Return structured error JSON payloads (`{"ok": false, "error": "..."}`) on invalid args, unknown IDs, or math errors without crashing.
+- Support multiple parallel tool calls in a single round, and log every invocation (`ToolExecutionLog`).
+- Demonstrate live database order lookup, deterministic calculator math, and graceful handling of unknown order IDs.
+
 ---
 
 ## 2. Implementation Decisions
@@ -66,26 +73,30 @@ This document records the architectural objectives, implementation decisions, ac
 | **BM25 with Custom Regex** | Pure-Python BM25Okapi with tokenizer matching exact SKU tokens (`MS-VLV-0200`), percentages (`10%`), and prices (`$48.50`). | Zero external library dependencies, deterministic lexical ranking, and ultra-high exact-token precision. |
 | **RRF Fusion ($k=60$)** | Reciprocal Rank Fusion combines dense semantic rankings with BM25 lexical rankings. | Robust rank-based combination that does not require fragile score normalization across dissimilar distance distributions. |
 | **Temporal Precedence** | Metadata filter applies a $10\times$ penalty to `superseded` documents unless the user query explicitly mentions "2024" or "legacy". | Prevents obsolete policies from polluting current answers while preserving historical queryability. |
+| **Native Tool Adapters** | Added canonical `ToolDefinition`, `ToolCall`, and `chat_with_tools()` across `GPTClient` (Responses API `function_call`/`function_call_output`) and `ClaudeClient` (Messages API `tool_use`/`tool_result`). | Supports parallel tool calls cleanly across both providers without introducing agent frameworks. |
+| **Safe AST Calculator** | Implemented `safe_evaluate()` via `ast.parse` whitelist instead of `eval()`. | Prevents code injection and handles invalid syntax or division by zero safely. |
+| **Pydantic Tool Validation** | `MeridianToolRegistry.execute_tool_call()` validates every tool call with Pydantic before invoking handlers and catches all runtime errors as structured JSON. | Allows models to self-correct or answer gracefully on unknown order IDs or bad args without process crashes. |
 
 ---
 
 ## 3. Acceptance Test Results
 
-All 62 automated tests pass across six test suites (`tests/test_models.py`, `tests/test_ch01.py`, `tests/test_ch02.py`, `tests/test_ch03.py`, `tests/test_ch04.py`, `tests/test_ch05.py`):
+All 83 automated tests pass across seven test suites (`tests/test_models.py`, `tests/test_ch01.py`, `tests/test_ch02.py`, `tests/test_ch03.py`, `tests/test_ch04.py`, `tests/test_ch05.py`, `tests/test_ch06.py`):
 
 ```text
 ============================= test session starts ==============================
 platform linux -- Python 3.10.12, pytest-8.3.4, pluggy-1.5.0
-collected 62 items
+collected 83 items
 
-tests/test_ch01.py ......                                                [  9%]
-tests/test_ch02.py ......                                                [ 19%]
-tests/test_ch03.py ........                                              [ 32%]
-tests/test_ch04.py ................                                      [ 58%]
-tests/test_ch05.py ..................                                    [ 87%]
+tests/test_ch01.py ......                                                [  7%]
+tests/test_ch02.py ......                                                [ 14%]
+tests/test_ch03.py ........                                              [ 24%]
+tests/test_ch04.py ................                                      [ 43%]
+tests/test_ch05.py ..................                                    [ 65%]
+tests/test_ch06.py .....................                                 [ 90%]
 tests/test_models.py ........                                            [100%]
 
-============================== 62 passed in 3.99s ==============================
+============================== 83 passed in 4.65s ==============================
 ```
 
 ### Challenge 5 Ablation Study Results (Golden Set, 40 Questions):
@@ -105,6 +116,12 @@ tests/test_models.py ........                                            [100%]
 - **Recall@5 Target:** Reached **0.9872** ($\ge 0.85$ requirement exceeded).
 - **Exact SKU Lookup:** Verified live on `MS-VLV-0200` $\to$ Returned High-Pressure Ball Valve 2", 2" ANSI 300, PTFE Seal, WCB Carbon Steel Body, $121.54 `[catalog.csv#MS-VLV-0200]`.
 - **Contradictory Policy Resolution:** Verified live on standard items return terms $\to$ Quoted 45-day window and 10% fee under current 2025 policy and explicitly noted 2024 30-day/15% policy was superseded.
+
+### Challenge 6 Live Verification Results:
+- **DB Order Lookup (`get_order`):** Queried `ORD-2026-1008` $\to$ Returned `Awaiting Shipment`, `FedEx Freight`, and exact 4 line items from `data/orders.db` in 6.41 ms.
+- **Deterministic Math & Parallel Calls (`calculate` x3):** Computed 340 units $\times$ \$1,875 with 12% discount in one round (`$637,500.00`, `-$76,500.00`, net `$561,000.00`).
+- **Unknown Order Graceful Recovery:** Queried `MS-10422` $\to$ Logged `TOOL CALL ERR`, returned structured error JSON, and Desk politely asked the user to confirm the order number.
+- **Claude Tool Integration:** Verified AnthropicFoundry `tool_use` / `tool_result` round-trip on `check_stock` for `MS-VLV-0200`.
 
 ---
 
@@ -131,11 +148,15 @@ tests/test_models.py ........                                            [100%]
 - **Observation:** Desk outputted `"not in the documents"`.
 - **Finding:** RAG is strictly read-only. It cannot update database rows, cancel orders, or draft outbound communications.
 
+### Experiment 10: Dependent Multi-Step Reasoning vs. Single-Round Tool Limit (Ch 6 Break-It)
+- **Question:** *"For every Apex Industries order delayed more than 5 days, check whether the items are back in stock and draft an apology quoting the right policy clause."*
+- **Observation:** In Round 1, Desk queried `search_policies`. Upon receiving the response, it requested an additional round of policy/lookup calls, hitting `[Single-round tool limit reached in Challenge 6]`. Similarly, when Claude looked up `check_stock('MS-VLV-0200')` first to discover unit price `$121.54`, it needed a second dependent round to call `calculate('25 * 121.54')`.
+- **Finding:** One round of tool calls cannot handle dependent multi-step workflows where step $N+1$ depends on the output of step $N$. This motivates **Challenge 7: The Agent Loop (from scratch)**.
+
 ---
 
-## 5. Future Roadmap & Readiness for Challenges 6–15
+## 5. Future Roadmap & Readiness for Challenges 7–15
 
 The current architecture directly prepares Desk for upcoming challenges:
-- **Challenge 6 (Tool Calling):** Connects Desk to `orders.db` via `get_order(order_id)`, `search_catalog()`, `check_stock(sku)`, `calculate(expression)`, and `search_policies(query)` wrapping the Challenge 5 hybrid retriever.
-- **Challenge 7 (The Agent Loop):** Implements an autonomous ReAct loop with multi-step tool execution, stop conditions, and draft email tools.
-- **Challenge 8+ (MCP & Durable Workflows):** Transitions hard-wired tools into standardized Model Context Protocol servers.
+- **Challenge 7 (The Agent Loop):** Wraps `chat_with_tools()` and `MeridianToolRegistry` in a self-directed ReAct loop with step/token/cost/timeout/repeat-call stop conditions, a `draft_email` outbox tool, and customer order search.
+- **Challenge 8+ (MCP & Durable Workflows):** Exposes `MeridianToolRegistry` capabilities behind Model Context Protocol servers.

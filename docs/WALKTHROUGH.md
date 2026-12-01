@@ -1,7 +1,7 @@
 # Desk Engineering Handbook & Challenge Walkthrough
 **AI Hackathon 2026 – Meridian Supply Co. Desk Assistant**
 
-This handbook is your companion guide for everything built in this repository. It explains the concepts, the architectural decisions, the code structure, the real bugs encountered, and the exact commands to run for **Challenges 1 through 5**.
+This handbook is your companion guide for everything built in this repository. It explains the concepts, the architectural decisions, the code structure, the real bugs encountered, and the exact commands to run for **Challenges 1 through 6**.
 
 ---
 
@@ -12,9 +12,10 @@ This handbook is your companion guide for everything built in this repository. I
 4. [Challenge 3: Structured Outputs (Pydantic, Validation & Repair Loops)](#challenge-3-structured-outputs)
 5. [Challenge 4: Naive RAG (Vector Ingestion, Citations & Guardrails)](#challenge-4-naive-rag)
 6. [Challenge 5: Advanced RAG, Measured (Hybrid Search, Reranking & Ablation)](#challenge-5-advanced-rag-measured)
-7. [The "Break It" Laboratory: Why Advanced RAG Still Falls Short](#the-break-it-laboratory-why-advanced-rag-still-falls-short)
-8. [Engineering Gotchas & Solutions Log](#engineering-gotchas--solutions-log)
-9. [CLI Commands Quick Reference](#cli-commands-quick-reference)
+7. [Challenge 6: Tool Calling (SQLite, Catalog, Safe Calculator & Policy RAG)](#challenge-6-tool-calling)
+8. [The "Break It" Laboratory: Why Single-Round Tools Hit a Wall](#the-break-it-laboratory-why-single-round-tools-hit-a-wall)
+9. [Engineering Gotchas & Solutions Log](#engineering-gotchas--solutions-log)
+10. [CLI Commands Quick Reference](#cli-commands-quick-reference)
 
 ---
 
@@ -139,33 +140,58 @@ Running `python -m challenges.ch05_advanced_rag.desk ablate` across all 40 golde
 
 ---
 
-## The "Break It" Laboratory: Why Advanced RAG Still Falls Short
+## Challenge 6: Tool Calling
 
-In Challenge 5, we tested the 3 "Break It" queries from the hackathon specification to observe why Advanced RAG still fails to solve operational customer service problems:
+### 1. Goal
+Give Desk "hands" to inspect live transactional state, perform exact calculations, and query static policies using native function calling on raw provider SDKs (zero agent frameworks):
+1. **Five Typed Tools with JSON Schemas:**
+   - `get_order(order_id)` — Live order lookup in `data/orders.db` (`orders` + `order_items`).
+   - `search_catalog(query, filters)` — Keyword + structured filter (`category`, `min_price`, `max_price`, `in_stock`) search across `data/catalog.csv`.
+   - `check_stock(sku)` — Exact SKU inventory and unit price lookup.
+   - `calculate(expression)` — Safe AST-based arithmetic evaluator (`eval()` is strictly forbidden).
+   - `search_policies(query)` — Wraps the Challenge 5 hybrid search + temporal reranker.
+2. **Single-Round Round-Trip Architecture:**
+   - Round 1: Send user prompt + `ToolDefinition` schemas to GPT (`responses.create`) or Claude (`messages.create`).
+   - Validation & Execution: Validate arguments with Pydantic (`model_validate`), execute safely, log every call (`ToolExecutionLog`), and convert any failure (unknown ID, bad JSON, division by zero) into structured JSON errors (`{"ok": false, "error": "..."}`) rather than crashing.
+   - Round 2: Send all `tool` results back (including multiple parallel calls from Round 1) so the model writes the final grounded response.
 
-### Break-It 1: Dynamic Database Lookup Failure
-- **Question:** *"Where is order MS-10422 right now?"*
-- **What happened:** Desk responded strictly: `"not in the documents"`.
-- **Why RAG falls short:** RAG operates over **static document knowledge**. Order status, live courier tracking, tracking numbers, and delivery dates live in a dynamic transactional database (`data/orders.db`) that mutates continuously. No amount of text vector embedding can answer dynamic database queries.
-- **Next Step:** We need **Tool Calling (Challenge 6)** to query the database dynamically (`get_order(order_id)`).
+### 2. Key Files
+- `models/base_client.py`, `models/gpt_client.py`, `models/claude_client.py`: Added canonical `ToolDefinition`, `ToolCall`, `chat_with_tools()`, and native round-trip serialization (including grouping consecutive `tool_result` blocks for Anthropic).
+- `challenges/ch06_tool_calling/calculator.py`: Safe `ast.parse` arithmetic evaluator blocking attribute access, unknown functions, imports, division by zero, and excessive exponents.
+- `challenges/ch06_tool_calling/tools.py`: Pydantic argument schemas, crisp teammate-grade tool descriptions, SQLite/catalog/RAG handlers, and `MeridianToolRegistry`.
+- `challenges/ch06_tool_calling/desk.py`: Single-round tool orchestrator (`ask_with_tools`) and CLI (`ask --debug`, `--vague-tool`).
 
-### Break-It 2: Complex Arithmetic & Pricing Calculations
-- **Question:** *"What is a 12% bulk discount on 340 units at ₹1,875 each?"*
-- **What happened:** Desk responded strictly: `"not in the documents"`.
-- **Why RAG falls short:** Even when policies state the discount rate (12%), raw LLMs do mathematical calculations by token guessing, leading to costly billing errors. With strict document grounding, Desk refuses to perform ad-hoc arithmetic.
-- **Next Step:** We need a deterministic calculator tool (`calculate(expression)`) in Challenge 6.
+### 3. The Tool Calling Round-Trip
+```mermaid
+flowchart LR
+    User[User Question] --> R1[Model Round 1 with JSON Schemas]
+    R1 -->|Emits 1 or N ToolCalls| Validate{Pydantic Validate Args}
+    Validate -->|Invalid| ErrJSON[Structured Error JSON]
+    Validate -->|Valid| Run[Execute DB / Catalog / AST Calc / RAG]
+    Run --> Log[ToolExecutionLog Trace]
+    ErrJSON --> Log
+    Log --> R2[Model Round 2 with Tool Results]
+    R2 --> Answer[Grounded Final Answer]
+```
 
-### Break-It 3: Read-Only Constraint & State Mutations
-- **Question:** *"Cancel that order."*
-- **What happened:** Desk responded strictly: `"not in the documents"`.
-- **Why RAG falls short:** RAG is **strictly read-only**. It cannot execute state-changing business actions (e.g. updating an order status from "Processing" to "Cancelled" in SQLite, notifying the shipping department, or writing to an outbox).
-- **Next Step:** We need actionable tool calling and stateful agents in Challenges 6 and 7.
+---
+
+## The "Break It" Laboratory: Why Single-Round Tools Hit a Wall
+
+In Challenge 6, we tested the required multi-step Break-It prompt on our live build:
+
+### Break-It: Multi-Step Dependent Chain
+- **Question:** *"For every Apex Industries order delayed more than 5 days, check whether the items are back in stock and draft an apology quoting the right policy clause."*
+- **What happened:** In Round 1, Desk emitted a `search_policies` call. After receiving the policy excerpts, Desk needed additional dependent rounds (searching more policy variations, listing customer orders, inspecting each delayed order's line items, checking stock per SKU, and drafting the apology). Because Challenge 6 intentionally allows only **1 round of tool calls**, Desk stopped with:
+  `[Single-round tool limit reached in Challenge 6] The model requested an additional dependent round of tools: search_policies(...)`
+- **Also observed with Claude:** Even a seemingly 2-step lookup (*"Check stock and unit price for MS-VLV-0200, and calculate the cost for 25 units"*) required Round 1 for `check_stock` and a dependent Round 2 for `calculate('25 * 121.54')` because the price wasn't known until Round 1 returned!
+- **Next Step:** We need **Challenge 7: The Agent Loop (ReAct Loop)** so the model can inspect tool outputs, decide the next tool call, and iterate until the task completes cleanly within step/cost/timeout guardrails.
 
 ---
 
 ## Engineering Gotchas & Solutions Log
 
-Here are the real engineering problems encountered and solved across Challenges 1 through 5:
+Here are the real engineering problems encountered and solved across Challenges 1 through 6:
 
 | Issue | Root Cause | Solution Implemented |
 | :--- | :--- | :--- |
@@ -176,6 +202,8 @@ Here are the real engineering problems encountered and solved across Challenges 
 | **Duplicate Chunks on Repeated Ingestion** | Calling `collection.add()` multiple times can append duplicate chunks if IDs or collections are not managed cleanly. | Implemented collection drop-and-recreate pattern in `PolicyVectorStore.ingest()` and `HybridSearchEngine.ingest()`, guaranteeing that re-running ingestion is strictly idempotent. |
 | **BM25 Tokenizer Skipping Percentages and Currencies** | Regex `[A-Za-z0-9]+` consumed `10` before `\d+%` had a chance to match in naive alternation. | Re-ordered regex alternation to match specific formats first (`\$\d+`, `\d+%`, `[A-Za-z0-9]+-[A-Za-z0-9]+`) before generic alphanumeric tokens. |
 | **Table Splitting Across Arbitrary Word Strides** | Naive fixed token chunking cuts markdown tables in half, detaching column headers from data rows. | Implemented structure-aware chunking in `challenges/ch05_advanced_rag/chunker.py`, ensuring all tables remain intact in a single section chunk with injected document context. |
+| **`MagicMock(name=...)` Collision in Tool Tests** | `unittest.mock.MagicMock(name="check_stock")` sets the mock's display label instead of `.name`, causing Pydantic validation errors on `ToolCall.name`. | Switched mock SDK tool call items to `types.SimpleNamespace` in tests so `.name`, `.call_id`, and `.arguments` return exact strings. |
+| **Anthropic Multi-Tool Turn Sequencing** | When a model requests 2+ tools at once, emitting separate `"role": "user"` messages per `tool_result` violates Anthropic's alternating turn rule. | Updated `ClaudeClient.chat_with_tools()` to merge consecutive `role == "tool"` messages into a single `"user"` message containing multiple `tool_result` blocks. |
 
 ---
 
@@ -229,7 +257,19 @@ python -m challenges.ch05_advanced_rag.desk ask "What is the return window and r
 python -m challenges.ch05_advanced_rag.desk ask "What is the policy on company spaceships?"
 
 # -------------------------------------------------------------
-# Test Suite (All 62 Tests, $0 cost, offline)
+# Challenge 6: Tool Calling (Single-Round)
+# -------------------------------------------------------------
+# 1. Live order lookup from orders.db
+python -m challenges.ch06_tool_calling.desk ask --debug "What is the current status, carrier, and line items for order ORD-2026-1008?"
+
+# 2. Safe calculator tool + multi-tool calls
+python -m challenges.ch06_tool_calling.desk ask --debug "What is a 12% bulk discount and final net total on 340 units at 1875 each?"
+
+# 3. Unknown order graceful error handling
+python -m challenges.ch06_tool_calling.desk ask --debug "Where is order MS-10422 right now?"
+
+# -------------------------------------------------------------
+# Test Suite (All 83 Tests, $0 cost, offline)
 # -------------------------------------------------------------
 python -m pytest tests/ -v
 ```
