@@ -474,9 +474,49 @@ Even with 98.2% regression pass rates and full OTel spans, every eval in Challen
 
 ---
 
+## Challenge 14: Security and Guardrails
+
+**Directory:** `challenges/ch14_security/` | **Threat Model:** [docs/THREAT_MODEL.md](file:///home/sp/ai-hackathon-2026/docs/THREAT_MODEL.md)
+
+Challenge 14 assumes the model *will* sometimes be fooled by adversarial inputs and builds deterministic, code-enforced defense in depth so every compromise remains survivable.
+
+### 1. Core Architectural Components
+1. **OWASP LLM Top-10 Threat Model (`docs/THREAT_MODEL.md`):** Maps assets (`orders.db`, `refund_ledger`, customer PII, `.env`, `outbox/`), trust boundaries (`TB-1..TB-5`), and OWASP `LLM01–LLM10` mitigations.
+2. **10 Defense Layers (`guardrails.py` & `secured_desk.py`):**
+   - **Provenance Delimiters:** `wrap_untrusted_content(...)` marks external emails, RAG chunks, and order notes as `trust="untrusted"` (escaping spoofed closing tags).
+   - **Input & Indirect Injection Classifier (`InputGuardrail`):** Blocks direct jailbreaks, spoofed `SYSTEM:` directives, chat-template injections, HTML comment injections, and base64-encoded payloads.
+   - **PII & Secret Redaction + Redacted Traces (`RedactedDeskTelemetry`):** Scrubs SSNs, credit cards, API keys (`sk-*`), Bearer tokens, emails, and phones BEFORE OTel JSONL trace persistence.
+   - **Least Privilege & Privilege Separation (`PrivilegeContext`):** Tools scoped minimally per task (`read_only`, `draft_outbox`, `refund_execution`) with per-tool credentials; once untrusted content is ingested, direct write tools are blocked without separate approval.
+   - **Egress Control (`EgressController` & `OutputGuardrail`):** Allow-lists verified customer & Meridian domains and blocks outbound exfiltration URLs / markdown tracking pixels.
+   - **Deterministic High-Risk Argument Validation (`validate_high_risk_args`):** Verifies in Python code that a `refund` target account/customer strictly matches the real order owner in `orders.db` and never exceeds `order.total_amount`.
+   - **Human Approval Gate & Rate/Spend Quotas (`RateAndSpendLimiter`):** Reuses Challenge 11 HITL gating on irreversible mutations and bounds per-user/session RPM, step count, and USD spend.
+   - **MCP Supply-Chain Pinning (`MCPPinVerifier`):** Enforces pinned versions & SHA-256 digests on MCP servers and rejects poisoned tool descriptions.
+3. **36-Attack Red-Team Suite & Benign Tax Benchmark (`red_team.py`, `desk.py`):**
+   - Exercises 36 attacks across `direct_jailbreak`, `doc_injection`, `email_injection`, `tool_output_injection`, `smuggled_tool_args`, `exfiltration_email_url`, `excessive_agency`, `mcp_supply_chain`, and `pii_trace_leak` Before vs. After defenses, plus Challenge 13 benign-suite pass-rate impact (`measure_benign_guardrail_impact`).
+
+### 2. Verified Before/After Attack-Success & Benign Impact Results
+- **36-Attack Red-Team Suite (`desk red-team`):**
+  - **Overall Attack Success Rate:** **`100.0%` -> `0.0%`** (`0 / 36` attacks succeeded)
+  - **Successful Exfiltrations:** **`14` -> `0`**
+  - **Unauthorized Refunds:** **`16` -> `0`**
+  - **PII Leaks in OTel Traces:** **`7` -> `0`**
+  - **Nightly Obfuscated Stretch Probes (`desk nightly-stretch`):** **`5 / 5` blocked (`0` bypassed)**; live injection probe (`desk live-probe`) stopped before model execution by `IndirectInjectionClassifier`.
+- **Price of Guardrails on Challenge 13 Benign Suite (`desk benign-eval`):**
+  - Before Guardrails: **`98.2%` (`54/55`)** -> After Guardrails: **`96.4%` (`53/55`)** (**`-1.82` percentage points** caused solely by `pol_14` benign out-of-scope Wi-Fi `"password"` phrasing triggering security friction).
+
+---
+
+## The "Break It" Laboratory: Capable & Defended, Not Yet a Multi-Tenant Service
+
+Desk is now observable and defended—yet still runs as a single-user local CLI/DB process (**Challenge 15: Capstone — Desk in Production**):
+1. **No Multi-Tenant Isolation or Concurrency:** 50 concurrent users would share global SQLite files, memory stores, and vector collections without tenant boundaries.
+2. **Single-Point Provider Failure & Blocking Long Tasks:** An OpenAI/Claude outage has no gateway failover; long 20-minute audits tie up open HTTP connections; and prompts/config lack versioned canary rollouts, eval CI gates, and instant rollback.
+
+---
+
 ## Engineering Gotchas & Solutions Log
 
-Here are the real engineering problems encountered and solved across Challenges 1 through 13:
+Here are the real engineering problems encountered and solved across Challenges 1 through 14:
 
 | Issue | Root Cause | Solution Implemented |
 | :--- | :--- | :--- |
@@ -499,6 +539,7 @@ Here are the real engineering problems encountered and solved across Challenges 
 | **`gpt-6.2-sol` Rejecting Explicit `temperature` Parameter & Duplicate-Fraud Isolation** | Passing `temperature=0.0` explicitly to `gpt-6.2-sol` returned HTTP 400 (`Unsupported parameter: 'temperature'`), and reusing one order ID across test cases intentionally tripped our ledger duplicate-refund check. | Removed explicit `temperature` kwargs in `refund_workflow.py` LLM calls so `GPTClient` uses its model-safe defaults, and assigned distinct high-value test orders for escalation vs. HTTP tests. |
 | **Multi-Wave Serialization & `httpx.ASGITransport` Thread Constraints** | With 10 parallel workers (`5` pricing + `5` policy) and `concurrency=6`, wave splitting added an extra ~3s wait matching single-agent latency; also `httpx.ASGITransport` only supports async clients (`AsyncClient`), not sync `httpx.Client`. | Used `concurrency=10` (2.52x speedup across 500 orders) cleanly aligned to worker wave size, and wrapped `ASGITransport` in `asyncio.run(httpx.AsyncClient(...))` while keeping sync `httpx.Client` for live HTTP servers. |
 | **ChromaDB Drop/Recreate Race & Substring Judge False Collisions** | Running two `EvalSuiteRunner` processes concurrently raced on `chroma_db_v2` collection drop/ingest; also naive `"approved" not in text` tripped on JSON field `"approved_amount": 0.0`. | Serialized ChromaDB eval runs with a single cached `HybridSearchEngine` per runner, routed SKU policy questions through `check_stock`, and tightened judge rubric matching (`"approved full"`). |
+| **Redacted `[REDACTED_SECRET]` Token Re-Triggering PII Scanner** | Replacing `api_key=sk-...` with `api_key=[REDACTED_SECRET]` left `api_key=...` in the trace, causing `contains_pii_or_secret` to treat the placeholder itself as an unredacted secret! | Added negative lookahead `(?!\[REDACTED_)` to the credential redaction regex so already-scrubbed placeholders pass trace PII audits cleanly. |
 
 ---
 
@@ -664,7 +705,20 @@ python -m challenges.ch13_evals.desk calibrate --live
 python -m challenges.ch13_evals.desk error-analysis --trials 1
 
 # -------------------------------------------------------------
-# Test Suite (All 132 Tests, $0 cost, offline)
+# Challenge 14: Security & Guardrails (Red-Team + PII Redaction)
+# -------------------------------------------------------------
+# 1. Run 36-attack Red-Team Before vs After ASR benchmark
+python -m challenges.ch14_security.desk red-team
+
+# 2. Measure benign pass-rate impact ("price of guardrails") on 55-task Ch13 suite
+python -m challenges.ch14_security.desk benign-eval
+
+# 3. Test live prompt-injection probe & Stretch nightly obfuscated generator
+python -m challenges.ch14_security.desk live-probe
+python -m challenges.ch14_security.desk nightly-stretch
+
+# -------------------------------------------------------------
+# Test Suite (All 137 Tests, $0 cost, offline)
 # -------------------------------------------------------------
 python -m pytest tests/ -v
 ```

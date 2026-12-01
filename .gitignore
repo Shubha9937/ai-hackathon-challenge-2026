@@ -60,6 +60,8 @@ eval_store/traces/*
 !eval_store/traces/.gitkeep
 eval_store/reports/*
 !eval_store/reports/.gitkeep
+security_store/*
+!security_store/.gitkeep
 data/chroma_db/
 data/chroma_db_v2/
 
