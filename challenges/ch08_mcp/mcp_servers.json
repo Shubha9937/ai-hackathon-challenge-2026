@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "meridian-ops": {
+      "transport": "stdio",
+      "command": "python",
+      "args": ["-m", "challenges.ch08_mcp.meridian_ops_server", "--transport", "stdio"],
+      "description": "Meridian Supply Co. operations MCP server (orders, catalog, stock, calculator, policy RAG, outbox drafting)"
+    },
+    "filesystem": {
+      "transport": "stdio",
+      "command": "mcp-server-filesystem",
+      "args": ["/home/sp/ai-hackathon-2026/outbox", "/home/sp/ai-hackathon-2026/data/policies"],
+      "description": "Third-party MCP filesystem server scoped to outbox/ and data/policies/"
+    }
+  }
+}

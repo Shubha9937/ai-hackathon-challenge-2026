@@ -17,13 +17,15 @@ import logging
 import sqlite3
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional
 from pydantic import BaseModel, Field, ValidationError
 
-from challenges.ch05_advanced_rag.hybrid_search import HybridSearchEngine
-from challenges.ch05_advanced_rag.reranker import AdvancedReranker
 from challenges.ch06_tool_calling.calculator import SafeCalculationError, safe_evaluate
 from models.base_client import ToolCall, ToolDefinition
+
+if TYPE_CHECKING:
+    from challenges.ch05_advanced_rag.hybrid_search import HybridSearchEngine
+    from challenges.ch05_advanced_rag.reranker import AdvancedReranker
 
 logger = logging.getLogger(__name__)
 
@@ -128,12 +130,12 @@ class MeridianToolRegistry:
         self,
         orders_db_path: Optional[Path] = None,
         catalog_csv_path: Optional[Path] = None,
-        policy_engine: Optional[HybridSearchEngine] = None,
+        policy_engine: Optional["HybridSearchEngine"] = None,
     ):
         self.orders_db_path = orders_db_path or ORDERS_DB_PATH
         self.catalog_csv_path = catalog_csv_path or CATALOG_CSV_PATH
         self._policy_engine = policy_engine
-        self._reranker = AdvancedReranker(filter_superseded=True)
+        self._reranker: Optional["AdvancedReranker"] = None
 
         self._specs: Dict[str, Dict[str, Any]] = {
             "get_order": {
@@ -214,8 +216,10 @@ class MeridianToolRegistry:
             )
         return defs
 
-    def _get_policy_engine(self) -> HybridSearchEngine:
+    def _get_policy_engine(self) -> "HybridSearchEngine":
         """Lazily initialize and ingest Challenge 5 hybrid search engine."""
+        from challenges.ch05_advanced_rag.hybrid_search import HybridSearchEngine
+
         if self._policy_engine is None:
             engine = HybridSearchEngine()
             engine.ingest(index_catalog=False)
@@ -223,6 +227,13 @@ class MeridianToolRegistry:
         elif not self._policy_engine.chunks:
             self._policy_engine.ingest(index_catalog=False)
         return self._policy_engine
+
+    def _get_reranker(self) -> "AdvancedReranker":
+        if self._reranker is None:
+            from challenges.ch05_advanced_rag.reranker import AdvancedReranker
+
+            self._reranker = AdvancedReranker(filter_superseded=True)
+        return self._reranker
 
     def _load_catalog(self) -> List[Dict[str, str]]:
         """Read catalog rows from CSV."""
@@ -379,7 +390,7 @@ class MeridianToolRegistry:
     def _run_search_policies(self, args: SearchPoliciesArgs) -> Dict[str, Any]:
         engine = self._get_policy_engine()
         candidates = engine.hybrid_search(query=args.query, top_k=20)
-        top_chunks = self._reranker.rerank(candidates=candidates, query=args.query, top_n=4)
+        top_chunks = self._get_reranker().rerank(candidates=candidates, query=args.query, top_n=4)
 
         excerpts = []
         for res in top_chunks:

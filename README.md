@@ -2,7 +2,7 @@
 
 An agentic AI engineering project implementing **Desk**, an intelligent customer operations assistant for **Meridian Supply Co.**, a premier B2B industrial distributor of valves, pumps, piping, flanges, gaskets, hardware, instrumentation, and plant safety gear.
 
-This repository implements the foundational architecture and **Challenges 1 through 7** of the *Agentic AI Engineering: 15 Progressive Coding Challenges*. The system is engineered to be clean, modular, and extensible, providing a solid foundation for future challenges (8–15) without restructuring existing core components.
+This repository implements the foundational architecture and **Challenges 1 through 8** of the *Agentic AI Engineering: 15 Progressive Coding Challenges*. The system is engineered to be clean, modular, and extensible, providing a solid foundation for future challenges (9–15) without restructuring existing core components.
 
 ---
 
@@ -62,11 +62,19 @@ ai-hackathon-2026/
 │   │   ├── tools.py             # Pydantic-validated tools (DB, catalog, stock, math, policy RAG)
 │   │   └── desk.py              # Single-round tool calling orchestrator & CLI (--debug, --vague-tool)
 │   │
-│   └── ch07_agent_loop/
+│   ├── ch07_agent_loop/
+│   │   ├── __init__.py
+│   │   ├── tools.py             # Extended tool registry (search_orders, draft_email, todo_list)
+│   │   ├── agent.py             # Custom ReAct loop with 4 stop conditions & per-step trace
+│   │   └── desk.py              # Agent loop CLI (run, ask, budget/step/timeout flags)
+│   │
+│   └── ch08_mcp/
 │       ├── __init__.py
-│       ├── tools.py             # Extended tool registry (search_orders, draft_email, todo_list)
-│       ├── agent.py             # Custom ReAct loop with 4 stop conditions & per-step trace
-│       └── desk.py              # Agent loop CLI (run, ask, budget/step/timeout flags)
+│       ├── meridian_ops_server.py # MCPServer (`meridian-ops`): tools, resources, prompt, Bearer auth
+│       ├── mcp_servers.json     # Declarative MCP server config (`meridian-ops` + 3rd-party `filesystem`)
+│       ├── mcp_client.py        # `ClientSessionGroup`-based dynamic MCP router & capability discovery
+│       ├── agent.py             # Zero-hardcoded-tools MCP ReAct agent loop
+│       └── desk.py              # MCP CLI (`discover`, `serve`, `run`, `ask`)
 │
 ├── data/
 │   ├── catalog.csv              # 200 industrial supply items (MS-XXX-YYYY SKU format)
@@ -82,7 +90,7 @@ ai-hackathon-2026/
 │   ├── ch03/                    # extracted_orders.jsonl & evaluation_report.json
 │   └── needs_review/            # Failed/unresolved extractions routed for human review
 │
-├── tests/                       # Pytest test suite (92 automated tests)
+├── tests/                       # Pytest test suite (100 automated tests)
 │   ├── test_models.py
 │   ├── test_ch01.py
 │   ├── test_ch02.py
@@ -90,7 +98,8 @@ ai-hackathon-2026/
 │   ├── test_ch04.py
 │   ├── test_ch05.py
 │   ├── test_ch06.py
-│   └── test_ch07.py
+│   ├── test_ch07.py
+│   └── test_ch08.py
 │
 ├── docs/                        # Architecture & reference documentation
 │   └── WALKTHROUGH.md           # Comprehensive handbook & step-by-step challenge walkthrough
@@ -341,6 +350,24 @@ python -m challenges.ch07_agent_loop.desk run --max-tokens-budget 2500 --max-ste
 
 ---
 
+### Challenge 8 – MCP (Model Context Protocol Server & Multi-Server Client)
+1. Discover capabilities across `meridian-ops` and the third-party `filesystem` MCP server:
+```bash
+python -m challenges.ch08_mcp.desk discover
+```
+
+2. Run Desk as an MCP client agent (zero hard-coded business tools inside the agent):
+```bash
+python -m challenges.ch08_mcp.desk run --max-steps 4 "Look up order ORD-2026-1008, check stock for MS-VLV-0200, and list what draft email files exist in /home/sp/ai-hackathon-2026/outbox."
+```
+
+3. Serve `meridian-ops` over stateless Streamable HTTP (`2026-07-28` spec with Bearer token read/write scopes):
+```bash
+python -m challenges.ch08_mcp.desk serve --transport http --host 127.0.0.1 --port 8765
+```
+
+---
+
 ## Running Tests
 
 Execute the full Pytest suite:
@@ -348,7 +375,7 @@ Execute the full Pytest suite:
 python -m pytest tests/ -v
 ```
 
-The test suite runs 92 comprehensive tests across all components without needing live API keys:
+The test suite runs 100 comprehensive tests across all components without needing live API keys:
 - Model client configuration and missing variable validation.
 - OpenAI Responses API and AnthropicFoundry Messages API mock integrations.
 - Exponential backoff retry logic on rate limits (429) and transient errors (500, timeouts).
@@ -359,4 +386,5 @@ The test suite runs 92 comprehensive tests across all components without needing
 - Structure-aware chunking, BM25 tokenizer, RRF hybrid fusion, temporal metadata filtering, query rewriting, and ablation metrics for Challenge 5.
 - Safe AST arithmetic calculator, Pydantic tool validation, parallel tool execution, and GPT/Claude native tool-calling adapters for Challenge 6.
 - Custom ReAct loop, `search_orders`, `draft_email` outbox, per-step tracing, and all 4 stop conditions (`max_steps`, `budget_exceeded`, `timeout`, `repeated_tool_call`) for Challenge 7.
+- MCP `meridian-ops` server (tools/resources/prompts), stateless `2026-07-28` Streamable HTTP auth & read/write scope enforcement, third-party `filesystem` stdio discovery, and zero-hardcoded-tools MCP agent for Challenge 8.
 

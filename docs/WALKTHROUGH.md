@@ -1,7 +1,7 @@
 # Desk Engineering Handbook & Challenge Walkthrough
 **AI Hackathon 2026 – Meridian Supply Co. Desk Assistant**
 
-This handbook is your companion guide for everything built in this repository. It explains the concepts, the architectural decisions, the code structure, the real bugs encountered, and the exact commands to run for **Challenges 1 through 7**.
+This handbook is your companion guide for everything built in this repository. It explains the concepts, the architectural decisions, the code structure, the real bugs encountered, and the exact commands to run for **Challenges 1 through 8**.
 
 ---
 
@@ -14,9 +14,10 @@ This handbook is your companion guide for everything built in this repository. I
 6. [Challenge 5: Advanced RAG, Measured (Hybrid Search, Reranking & Ablation)](#challenge-5-advanced-rag-measured)
 7. [Challenge 6: Tool Calling (SQLite, Catalog, Safe Calculator & Policy RAG)](#challenge-6-tool-calling)
 8. [Challenge 7: The Agent Loop, From Scratch (ReAct, Stop Conditions & Outbox)](#challenge-7-the-agent-loop-from-scratch)
-9. [The "Break It" Laboratory: Why Hard-Wired Agents Need MCP](#the-break-it-laboratory-why-hard-wired-agents-need-mcp)
-10. [Engineering Gotchas & Solutions Log](#engineering-gotchas--solutions-log)
-11. [CLI Commands Quick Reference](#cli-commands-quick-reference)
+9. [Challenge 8: MCP (Model Context Protocol Server & Multi-Server Client)](#challenge-8-mcp)
+10. [The "Break It" Laboratory: Context Bloat Before the User Types Anything](#the-break-it-laboratory-context-bloat-before-the-user-types-anything)
+11. [Engineering Gotchas & Solutions Log](#engineering-gotchas--solutions-log)
+12. [CLI Commands Quick Reference](#cli-commands-quick-reference)
 
 ---
 
@@ -218,19 +219,55 @@ flowchart TD
 
 ---
 
-## The "Break It" Laboratory: Why Hard-Wired Agents Need MCP
+## Challenge 8: MCP
 
-Challenge 7 completes our raw-SDK journey (Challenges 1–7). Looking at what happens next exposes the architectural bottleneck solved in **Stage 3/4 (Challenge 8: MCP)**:
-1. **Tool Reusability Problem:** Right now `search_orders`, `get_order`, and `check_stock` are hard-wired Python methods inside `challenges/`. If a teammate wants these exact order tools inside their IDE assistant or another app, they cannot connect directly.
-2. **Custom Glue Overhead:** Adding a shipping-carrier API, Slack, or GitHub inside `tools.py` forces custom schemas, auth code, and retry glue per tool.
-3. **The $N \times M$ Integration Explosion:** Supporting $5$ agents across $10$ backend systems requires $5 \times 10 = 50$ separate bespoke integrations.
-4. **Next Step (Challenge 8):** Standardize tool, resource, and prompt exposure behind the **Model Context Protocol (MCP)** so servers and clients decouple cleanly.
+### 1. Goal
+Decouple tools from any single Python application by putting them behind the **Model Context Protocol (MCP)** (`mcp 2.3.0`), turning `meridian-ops` into a reusable server and Desk into a config-driven multi-server MCP client:
+1. **`meridian-ops` MCP Server (`meridian_ops_server.py`):**
+   - **7 Tools with Read/Write Scopes & Annotations:**
+     - `read` scope (`read_only_hint=True`): `get_order`, `search_orders`, `search_catalog`, `check_stock`, `calculate`, `search_policies`.
+     - `write` scope (`read_only_hint=False`): `draft_email`.
+   - **Resources:** `meridian://policies` (JSON index) and `meridian://policies/{filename}` (Markdown policy reader).
+   - **Prompt:** `delay-apology` template for customer delay apologies.
+   - **Dual Transports:** Local `stdio` AND **stateless Streamable HTTP** targeting spec revision **`2026-07-28`** (`stateless_http=True`, `json_response=True` — no session handshake, self-contained requests).
+   - **Bearer Token Auth (`MeridianTokenVerifier`):** Unauthenticated or invalid requests receive **HTTP 401**; `read`-scoped tokens can list/call read tools but are blocked (`ToolError` / `isError: true`) from calling `draft_email` (`write` scope).
+2. **Third-Party Server Integration:**
+   - Connected official Node `@modelcontextprotocol/server-filesystem` (`mcp-server-filesystem`) scoped to `outbox/` and `data/policies/`, adding 16 filesystem tools alongside `meridian-ops`.
+3. **Zero Hard-Coded Tools Agent (`challenges/ch08_mcp/agent.py`):**
+   - Uses `ClientSessionGroup` via `MCPAgentToolManager` to discover all 23 tools dynamically from `mcp_servers.json` at runtime—contains **zero** SQLite, catalog, RAG, or calculator imports!
+
+### 2. Key Files
+- `challenges/ch08_mcp/meridian_ops_server.py`: Standalone `meridian-ops` MCP server with stdio/stateless-HTTP transports, Bearer auth scopes, resources, prompt, and `ToolAnnotations`.
+- `challenges/ch08_mcp/mcp_servers.json`: Declarative server registry configuring `meridian-ops` and third-party `filesystem`.
+- `challenges/ch08_mcp/mcp_client.py`: `MCPAgentToolManager` wrapping `ClientSessionGroup` for dynamic discovery and cross-server tool routing.
+- `challenges/ch08_mcp/agent.py` & `challenges/ch08_mcp/desk.py`: ReAct agent with zero hard-coded business tools + CLI (`discover`, `serve`, `run`, `ask`).
+
+### 3. MCP Architecture Diagram
+```mermaid
+flowchart LR
+    Agent[Desk MCP Agent - 0 hard-coded tools] --> Mgr[MCPAgentToolManager / ClientSessionGroup]
+    Cfg[mcp_servers.json] --> Mgr
+    Mgr -->|stdio / HTTP + Bearer Token| Meridian[meridian-ops MCP Server: 7 tools, resources, prompt]
+    Mgr -->|stdio| FS[3rd-Party filesystem MCP Server: 16 tools]
+```
+
+---
+
+## The "Break It" Laboratory: Context Bloat Before the User Types Anything
+
+Observing Challenge 8 live across just **2 servers (23 tools)** immediately exposed the next scalability wall (**Challenge 9: Context Engineering & Memory**):
+1. **Prompt Bloat Before User Input:**
+   - With 7 tools in Challenge 7, Step 1 consumed `1,629` input tokens.
+   - Connecting just ONE third-party `filesystem` server (total **23 tools** across 2 servers) jumped Step 1 baseline input tokens to **`3,064` tokens** before any multi-turn history or large tool outputs even accumulated! Connecting 5+ servers (50+ tools) pushes baseline schemas past 6,000+ tokens on *every single step*.
+2. **No Tool-Result Hygiene or Compaction:** Large JSON order lists or policy excerpts stay verbatim in `messages` across long runs.
+3. **No Cross-Session Memory:** Restarting Desk loses customer preferences and session facts.
+4. **Next Step (Challenge 9):** Introduce a token **budget meter**, **tools on demand** (tool search), **compaction**, **tool-result pagination/files**, and **long-term per-customer memory**.
 
 ---
 
 ## Engineering Gotchas & Solutions Log
 
-Here are the real engineering problems encountered and solved across Challenges 1 through 7:
+Here are the real engineering problems encountered and solved across Challenges 1 through 8:
 
 | Issue | Root Cause | Solution Implemented |
 | :--- | :--- | :--- |
@@ -244,6 +281,9 @@ Here are the real engineering problems encountered and solved across Challenges 
 | **`MagicMock(name=...)` Collision in Tool Tests** | `unittest.mock.MagicMock(name="check_stock")` sets the mock's display label instead of `.name`, causing Pydantic validation errors on `ToolCall.name`. | Switched mock SDK tool call items to `types.SimpleNamespace` in tests so `.name`, `.call_id`, and `.arguments` return exact strings. |
 | **Anthropic Multi-Tool Turn Sequencing** | When a model requests 2+ tools at once, emitting separate `"role": "user"` messages per `tool_result` violates Anthropic's alternating turn rule. | Updated `ClaudeClient.chat_with_tools()` to merge consecutive `role == "tool"` messages into a single `"user"` message containing multiple `tool_result` blocks. |
 | **Output Token Clipping Mid-JSON in Parallel Drafts** | Generating 4+ long email JSON payloads in one parallel step with `max_output_tokens=900` truncated the 4th string (`Unterminated string`). | Our `parse_error` detector caught the clipped JSON safely as `ERR` so the loop stayed alive and recovered in the next step; raised default `max_output_tokens` to `1500` in `AgentConfig`. |
+| **`mcp 2.3.0` Snake-Case Schema Fields & `ClientSessionGroup`** | MCP Python SDK 2.x uses `Tool.input_schema`, `CallToolResult.is_error`, and `structured_content` (not camelCase 1.x names), and `AsyncExitStack` on multi-server `stdio_client` failed with `anyio` cancel-scope errors on `__aenter__` exceptions. | Switched `MCPAgentToolManager` to official `ClientSessionGroup` with clean `__aenter__` exception cleanup and `mcp 2.x` snake_case fields (`discover` dropped from hanging to ~3.4s). |
+| **ChromaDB Cold-Import Latency in MCP Stdio Startup** | Importing `HybridSearchEngine` at top level in `tools.py` forced every `meridian-ops` stdio subprocess to load ChromaDB + ONNX runtime (~7s) before accepting MCP handshakes. | Made `HybridSearchEngine` and `AdvancedReranker` lazy-loaded inside `_get_policy_engine()`, cutting MCP server startup to < 2s. |
+| **MCP `2026-07-28` Stateless Streamable HTTP Headers & Scope Errors** | Stateless `2026-07-28` HTTP requests require `MCP-Method`, `MCP-Name`, `MCP-Protocol-Version: 2026-07-28`, and `_meta` envelope keys; plain `PermissionError` inside MCP tools got masked to generic error text. | Included full `2026-07-28` envelope headers and raised `mcp.server.mcpserver.exceptions.ToolError` for explicit scope violation messages (`requires 'write' scope`). |
 
 ---
 
@@ -318,7 +358,22 @@ python -m challenges.ch07_agent_loop.desk run --max-steps 8 "Find Apex Industria
 python -m challenges.ch07_agent_loop.desk run --max-tokens-budget 2500 --max-steps 6 "Search every single product category in the catalog separately, find the cheapest item in each, and compute a multi-tier freight discount table across all 8 categories."
 
 # -------------------------------------------------------------
-# Test Suite (All 92 Tests, $0 cost, offline)
+# Challenge 8: MCP (Server + Multi-Server Config Client)
+# -------------------------------------------------------------
+# 1. Discover all tools, resources, and prompts across meridian-ops + filesystem
+python -m challenges.ch08_mcp.desk discover
+
+# 2. Run Desk MCP agent across both meridian-ops and third-party filesystem server
+python -m challenges.ch08_mcp.desk run --max-steps 4 "Look up order ORD-2026-1008, check stock for MS-VLV-0200, and list what draft email files exist in /home/sp/ai-hackathon-2026/outbox."
+
+# 3. Serve meridian-ops over stateless Streamable HTTP (2026-07-28, Bearer auth)
+python -m challenges.ch08_mcp.desk serve --transport http --host 127.0.0.1 --port 8765
+
+# 4. Inspect interactively with MCP Inspector
+npx @modelcontextprotocol/inspector python -m challenges.ch08_mcp.meridian_ops_server --transport stdio
+
+# -------------------------------------------------------------
+# Test Suite (All 100 Tests, $0 cost, offline)
 # -------------------------------------------------------------
 python -m pytest tests/ -v
 ```

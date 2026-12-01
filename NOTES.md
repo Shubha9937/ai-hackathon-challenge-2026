@@ -1,6 +1,6 @@
 # NOTES: AI Hackathon 2026 – Desk
 
-This document records the architectural objectives, implementation decisions, acceptance test results, "break-it" experiments, observations, and forward-looking improvements for Challenges 1 through 7.
+This document records the architectural objectives, implementation decisions, acceptance test results, "break-it" experiments, observations, and forward-looking improvements for Challenges 1 through 8.
 
 ---
 
@@ -61,6 +61,12 @@ This document records the architectural objectives, implementation decisions, ac
 - Treat retrieval as Agentic RAG (`search_policies` invoked and refined iteratively by the model).
 - Render a readable per-step trace (tool, arguments, result size in chars, tokens used, USD cost).
 
+### Challenge 8 – MCP (Model Context Protocol)
+- Expose Meridian tools (`get_order`, `search_orders`, `search_catalog`, `check_stock`, `calculate`, `search_policies`, `draft_email`), policy resources (`meridian://policies`, `meridian://policies/{filename}`), and `delay-apology` prompt via standalone MCP server `meridian-ops`.
+- Support both local `stdio` and stateless Streamable HTTP (`2026-07-28` spec revision with `stateless_http=True`, `json_response=True`).
+- Enforce Bearer token authentication with `read` vs `write` scopes (`draft_email` blocked for `read`-only tokens).
+- Refactor the Challenge 7 agent into a config-driven MCP client (`MCPAgentToolManager` / `ClientSessionGroup`) containing zero hard-coded business tools, connected simultaneously to `meridian-ops` and third-party `@modelcontextprotocol/server-filesystem`.
+
 ---
 
 ## 2. Implementation Decisions
@@ -85,28 +91,30 @@ This document records the architectural objectives, implementation decisions, ac
 | **Pydantic Tool Validation** | `MeridianToolRegistry.execute_tool_call()` validates every tool call with Pydantic before invoking handlers and catches all runtime errors as structured JSON. | Allows models to self-correct or answer gracefully on unknown order IDs or bad args without process crashes. |
 | **Hand-Rolled ReAct Loop** | Custom loop in `challenges/ch07_agent_loop/agent.py` checking 4 stop conditions before/during every round. | Enforces hard safety boundaries (`max_steps`, budget, timeout, repeat-call detector) with zero framework opacity. |
 | **Dry-Run Outbox Tool** | `draft_email()` writes timestamped `.md` drafts to `outbox/` with `Status: DRAFT (Not Sent)`. | Demonstrates actionable side effects safely without risking unauthorized external email transmission. |
+| **MCP 2.3.0 (`MCPServer` + `ClientSessionGroup`)** | Used official Python `mcp` 2.3.0 SDK (`stateless_http=True`, `TokenVerifier`, `ClientSessionGroup`) and lazy-loaded ChromaDB inside `meridian-ops`. | Keeps startup < 2.5s, satisfies the stateless `2026-07-28` spec natively, and connects cleanly across heterogeneous Python + Node MCP servers. |
 
 ---
 
 ## 3. Acceptance Test Results
 
-All 92 automated tests pass across eight test suites (`tests/test_models.py`, `tests/test_ch01.py` through `tests/test_ch07.py`):
+All 100 automated tests pass across nine test suites (`tests/test_models.py`, `tests/test_ch01.py` through `tests/test_ch08.py`):
 
 ```text
 ============================= test session starts ==============================
 platform linux -- Python 3.10.12, pytest-8.3.4, pluggy-1.5.0
-collected 92 items
+collected 100 items
 
 tests/test_ch01.py ......                                                [  6%]
-tests/test_ch02.py ......                                                [ 13%]
-tests/test_ch03.py ........                                              [ 21%]
-tests/test_ch04.py ................                                      [ 39%]
-tests/test_ch05.py ..................                                    [ 58%]
-tests/test_ch06.py .....................                                 [ 81%]
-tests/test_ch07.py .........                                             [ 91%]
+tests/test_ch02.py ......                                                [ 12%]
+tests/test_ch03.py ........                                              [ 20%]
+tests/test_ch04.py ................                                      [ 36%]
+tests/test_ch05.py ..................                                    [ 54%]
+tests/test_ch06.py .....................                                 [ 75%]
+tests/test_ch07.py .........                                             [ 84%]
+tests/test_ch08.py ........                                              [ 92%]
 tests/test_models.py ........                                            [100%]
 
-============================== 92 passed in 5.12s ==============================
+============================== 100 passed in 9.50s ==============================
 ```
 
 ### Challenge 5 Ablation Study Results (Golden Set, 40 Questions):
@@ -137,6 +145,11 @@ tests/test_models.py ........                                            [100%]
 - **End-to-End Apex Task (`stop_reason=completed`, 5 steps, 18.57s, \$0.0614):** Agent autonomously searched `orders.db` for delayed Apex orders, verified stock on all 4 SKUs (`MS-SAF-2090`, `MS-FAS-1360`, `MS-FAS-1570`, `MS-PIP-0800`), ran `get_order` + iterative `search_policies` queries, and saved a consolidated apology draft with `[standard_shipping_policy.md#2_transit_times_1]` citation into `outbox/`.
 - **5-Order Batch Apex Run + JSON Recovery:** Successfully checked all 13 SKUs across 5 delayed Apex orders and saved 5 individual drafts; when parallel step 5 clipped the 4th draft string (`parse_error`), the agent self-corrected and drafted the remaining orders on step 6 before stopping cleanly at the token budget (`34,876 / 30,000`).
 - **Impossible Task Budget Guard (`stop_reason=budget_exceeded`):** Halted cleanly after 2 steps (`5,317 / 2,500` tokens, \$0.0160) and reported the exact catalog & shipping search progress managed.
+
+### Challenge 8 Live Verification Results:
+- **Multi-Server Discovery (`desk discover`):** Connected to both `meridian-ops` (7 tools, 1 resource, 1 prompt) and third-party Node `filesystem` (16 tools) -> **23 unified tools** exposed dynamically.
+- **Zero-Hardcoded-Tools Live Run (`stop_reason=completed`, 2 steps, 8.08s, \$0.0212):** Agent called `meridian-ops.get_order`, `meridian-ops.check_stock`, and `filesystem.list_directory` in parallel during Step 1 and synthesized order status, stock (`495` units at `$121.54`), and all 6 draft filenames in `outbox/`.
+- **Stateless `2026-07-28` HTTP Auth & Scope Verification (`test_http_unauthenticated_rejected_and_scopes_enforced`):** Verified HTTP `401` on unauthenticated/invalid tokens, `200 OK` on `get_order` with `read` token, `isError=True` (`requires 'write' scope`) when `read` token invoked `draft_email`, and `200 OK` with `write` token.
 
 ---
 
@@ -172,10 +185,14 @@ tests/test_models.py ........                                            [100%]
 - **Observation:** While our Challenge 7 agent loop executes end-to-end tasks reliably inside Python, all tools (`search_orders`, `get_order`, `check_stock`, `search_policies`) are tightly coupled to local Python registries inside this single repository.
 - **Finding:** Exposing these tools to an external IDE assistant requires duplicating wrappers, and wiring 5 agents to 10 external systems (Slack, GitHub, carriers, ERPs) creates $5 \times 10 = 50$ bespoke integrations. This motivates **Challenge 8: MCP (Model Context Protocol)**.
 
+### Experiment 12: Schema Overhead & Context Growth Across MCP Servers (Ch 8 Break-It)
+- **Observation:** With just 2 MCP servers (23 tools total: 7 Meridian + 16 Filesystem), Step 1 consumed **`3,064` input tokens** before any multi-turn history or tool outputs accumulated (compared to `1,629` tokens with 7 tools in Challenge 7).
+- **Finding:** Connecting 5+ MCP servers (50+ tools) balloons initial prompt size and per-step input token cost linearly, and raw tool outputs stay in conversation history across turns. This motivates **Challenge 9: Context Engineering and Memory** (budget meter, tool-result hygiene, compaction, tools-on-demand, scratchpad, and long-term memory).
+
 ---
 
-## 5. Future Roadmap & Readiness for Challenges 8–15
+## 5. Future Roadmap & Readiness for Challenges 9–15
 
-The current architecture transitions from raw-SDK loops (Challenges 1–7) to interoperable protocols and frameworks:
-- **Challenge 8 (MCP):** Expose Meridian order/catalog/stock tools, policy resources, and apology prompts via an MCP server (`meridian-ops`) over stdio & Streamable HTTP with token auth scopes, and turn Desk into an MCP client.
-- **Challenge 9+ (Context Engineering, Harness, Durable Workflows & Multi-Agent):** Layer context compaction, permissions/hooks, durable human approvals, and parallel subagents on top of MCP.
+The current architecture prepares Desk directly for production longevity and governance:
+- **Challenge 9 (Context Engineering and Memory):** Add token budget breakdowns, file-backed tool-result truncation/pagination, history compaction, on-demand tool search (instead of preloading all 23+ MCP tools), `notes.md` scratchpad, long-term per-customer memory, and prompt caching.
+- **Challenge 10+ (Harness, Durable Workflows, Multi-Agent, Evals & Security):** Layer permission policies, hooks, container sandboxing, skills, durable human approvals, and parallel subagent audits.

@@ -9,12 +9,14 @@ import json
 from pathlib import Path
 import re
 import sqlite3
-from typing import Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
-from challenges.ch05_advanced_rag.hybrid_search import HybridSearchEngine
 from challenges.ch06_tool_calling.tools import MeridianToolRegistry
 from models.base_client import ToolDefinition
+
+if TYPE_CHECKING:
+    from challenges.ch05_advanced_rag.hybrid_search import HybridSearchEngine
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 OUTBOX_DIR = BASE_DIR / "outbox"
@@ -92,7 +94,7 @@ class AgentToolRegistry(MeridianToolRegistry):
         self,
         orders_db_path: Optional[Path] = None,
         catalog_csv_path: Optional[Path] = None,
-        policy_engine: Optional[HybridSearchEngine] = None,
+        policy_engine: Optional["HybridSearchEngine"] = None,
         outbox_dir: Optional[Path] = None,
         reference_date: Optional[str] = None,
         enable_todo: bool = False,
