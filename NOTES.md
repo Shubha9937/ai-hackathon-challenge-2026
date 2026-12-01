@@ -200,10 +200,15 @@ tests/test_models.py ........                                            [100%]
 - **OS `kill -9` & Skill Removal:** Pytest verified `os.kill(pid, signal.SIGKILL)` mid-run recovery via `--resume`, mid-step pending tool call repair, and deleting `monthly-order-report/` removing the skill with zero code changes.
 - **Break-It Finding (Next -> Challenge 11 Durable Workflows + HITL):** Terminal `ask` prompts block synchronously on `input()` (useless when manager approval takes 24h), and free-roaming loops can reorder side effects (e.g., drafting/notifying before approval). Business-critical processes need explicit workflow graphs, checkpoints, async interrupt/resume, and idempotency keys.
 
+### Experiment 15: Challenge 11 Durable Checkpoints, HITL Resume & Break-It (Ch 11 -> Ch 12)
+- **Live Pause + Edit-Amount Resume (`ch11_live_demo` on `ORD-2026-1485`):** `classify_request` (`llm_classify`) -> `fetch_order` -> `parallel_checks` (`fraud_check || policy_check` in `1.85s`) -> `compute_amount` (`6718.81 > 5000.0`) paused cleanly at `await_human_approval`. Resuming with `--edit-amount 4500.00 --approver "M. Patel"` wrote one idempotent row to `refund_ledger` (`original_computed_amount=6718.81, refund_amount=4500.0`) and triggered 2-round Evaluator-Optimiser notification drafting (`Round 1` caught missing formatted `4,500.00`, `Round 2` revised cleanly).
+- **SIGKILL + Idempotency + 10x Determinism (`test_ch11.py`):** Verified `os.kill(pid, signal.SIGKILL)` while paused -> restart -> approve leaves strictly `1` ledger entry; 10 repeated runs produced identical 6-step ordering; `TransientStepError` retried with backoff; HTTP endpoint `POST /runs/{id}/decision`, 24h escalation, and checkpoint prompt-replay passed.
+- **Break-It Finding (Next -> Challenge 12 Multi-Agent):** Asking a single-context agent/workflow to audit all **500 orders** for all **10 planted pricing mismatches** and policy violations degrades accuracy across late orders (#300 vs #3) and bloats one context window. Sharded worker agents with isolated fresh contexts, parallel execution, an independent Verifier, and A2A protocol are required.
+
 ---
 
-## 5. Future Roadmap & Readiness for Challenges 11–15
+## 5. Future Roadmap & Readiness for Challenges 12–15
 
 The current architecture prepares Desk directly for production longevity and governance:
-- **Challenge 11 (Durable Workflows + Human in the Loop):** Model the refund workflow as a checkpointed state graph with parallel fraud/policy checks, evaluator-optimiser email drafting, durable multi-hour human interrupt/resume (approve/reject/edit amount), idempotency keys, and full timeline inspection.
-- **Challenges 12–15 (Multi-Agent, Evals & Security):** Layer parallel subagent audits (A2A), OpenTelemetry + 50-task golden eval regression CI, red-team prompt-injection defense, and production gateway/multi-tenant service isolation.
+- **Challenge 12 (Multi-Agent Systems):** Decompose the 500-order audit across orchestrator + isolated batch workers (Pricing Auditor, Policy Auditor, Summariser), independent Verifier sampling, and Agent2Agent (A2A) service endpoints with honest wall-clock & token multiple comparison.
+- **Challenges 13–15 (Evals, Security & Production):** Build 50+ task OTel regression CI, 30+ attack red-team prompt-injection suite, and multi-tenant production SSE/background gateway.

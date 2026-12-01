@@ -357,9 +357,46 @@ Challenge 10 wraps Desk in strong single-run runtime protections, yet two struct
 
 ---
 
+## Challenge 11: Durable Workflows with a Human in the Loop
+
+**Directory:** `challenges/ch11_durable_workflows/`
+
+While Challenges 7–10 mastered autonomous ReAct loops, business-critical operations like refunds require the opposite guarantee: **code owns the control flow**, every step executes in a fixed auditable order, human approvals can pause across worker kills/restarts for hours or days, and side effects execute **strictly once**.
+
+### 1. Core Architectural Components
+1. **SQLite Durable State-Graph Engine (`engine.py`):**
+   - Persists runs, step checkpoints, state snapshots, and full chronological transition timelines in `workflow_store/workflows.db` (`workflow_runs`, `workflow_checkpoints`, `workflow_transitions`).
+   - Provides per-step **retries with exponential backoff** (`TransientStepError`), **parallel fan-out/join** (`ctx.run_parallel`), atomic **idempotency keys** (`idempotency_keys` table), **24h SLA escalation checks** (`check_escalations`), and **checkpoint replay with changed prompts** (`replay_from_step`).
+2. **Deterministic Refund Workflow (`refund_workflow.py`):**
+   - Enforces a fixed state graph incorporating all four core workflow patterns:
+     - **Prompt Chaining:** `classify_request` (structured refund extraction) feeds `fetch_order` (`orders.db`) and `compute_amount` (via Ch6's safe AST calculator).
+     - **Parallelisation:** `parallel_checks` executes deterministic **fraud check** (`fraud_check`) and Challenge 5 hybrid RAG **policy check** (`policy_check`) concurrently via `ThreadPoolExecutor`.
+     - **Routing:** Deterministic router branches strictly to `reject_refund`, `execute_refund` (`<= 5,000`), or `await_human_approval` (`> 5,000`).
+     - **Evaluator-Optimiser (Max 2 Rounds):** `notify_customer` drafts the outbound notification, validates order ID / exact refund amount / policy citations, and critiques/revises up to 2 rounds before saving to `outbox/`.
+3. **Human Interrupt, Edit-the-Amount & HTTP/CLI Resume (`approval_server.py`, `desk.py`):**
+   - `await_human_approval` checkpoints `paused_for_approval` and returns immediately. Decisions arrive later via CLI (`desk decision <id> --approve | --reject | --edit-amount <amt>`) or HTTP (`POST /runs/{id}/decision`, `GET /runs/{id}/timeline`).
+
+### 2. Verified Live & Automated Results
+- **Live Interrupt + Edit-the-Amount + Evaluator-Optimiser (`ch11_live_demo`, `gpt-6.2-sol`):**
+  - Started refund on delivered order `ORD-2026-1485` (`\$6,718.81`), ran `fraud_check || policy_check` in parallel (`1,855.9 ms`), routed to `human_approval`, and paused durably.
+  - Resumed via `desk decision ch11_live_demo --edit-amount 4500.00 --approver "M. Patel"`, committed strictly one entry in `refund_ledger` (`idempotency_key="refund:ch11_live_demo:ORD-2026-1485"`), ran Evaluator-Optimiser (`Round 1` flagged missing `4,500.00`, `Round 2` revised & passed), and printed the full 18-event timeline.
+- **Worker `SIGKILL` Recovery & Exactly-Once Side Effects (`test_ch11.py`):**
+  - Killed worker process with `os.kill(pid, signal.SIGKILL)` while paused at `await_human_approval`, restarted a new engine instance, approved, and verified `refund_ledger` holds strictly **1 row** even after explicit step replay.
+- **10x Deterministic Ordering Check:** 10 sequential runs produced identical `step_order` (`classify_request -> fetch_order -> parallel_checks -> compute_amount -> execute_refund -> notify_customer`).
+
+---
+
+## The "Break It" Laboratory: Single-Context Bottleneck on Wide Audits
+
+Even a durable workflow hits a fundamental ceiling when asked to **audit all 500 orders from the last quarter** (`"Audit all 500 orders... find all 10 planted pricing mismatches against catalog.csv, policy violations, and summarize by customer"` -> **Challenge 12: Multi-Agent Systems**):
+1. **Serial Context Overload:** Feeding 500 orders × line items alongside 200 catalog SKUs and 12 policies into one context window degrades recall dramatically between order #3 and order #300 even with compaction.
+2. **Jack-of-All-Trades Degradation:** Asking one system prompt to act simultaneously as pricing auditor, policy auditor, verifier, and executive summarizer bloats instructions and latency—motivating **Orchestrator + Parallel Specialized Workers + Independent Verifier + A2A Protocol** in Challenge 12.
+
+---
+
 ## Engineering Gotchas & Solutions Log
 
-Here are the real engineering problems encountered and solved across Challenges 1 through 10:
+Here are the real engineering problems encountered and solved across Challenges 1 through 11:
 
 | Issue | Root Cause | Solution Implemented |
 | :--- | :--- | :--- |
@@ -379,6 +416,7 @@ Here are the real engineering problems encountered and solved across Challenges 
 | **Post-Compaction Duplicate-Call False Positive** | After `ContextCompactor` dropped Step 1's `read_customer_memory` output, the model legitimately re-read customer memory in Step 4, tripping `max_repeated_calls=2`. | Cleared `call_counts` whenever `compacted_this_step=True` in `challenges/ch09_context_memory/agent.py` because pre-compaction tool outputs are no longer in the window. |
 | **`MagicMock` Nested Objects in Rate & Cache Telemetry** | Unit tests mocking `client.settings` or SDK `cached_tokens` produced `MagicMock` instances instead of `int`/`Settings`, causing `TypeError` on arithmetic. | Added strict `isinstance(..., int)` and `isinstance(..., Settings)` guards across `models/gpt_client.py`, `models/claude_client.py`, and `ch09_context_memory/agent.py`. |
 | **Skill Script Relative DB Discovery & `write_scratchpad` Self-Verify Loop** | `monthly_report.py` sat 6 levels deep inside `skills/*/scripts/`, missing `data/orders.db` when invoked via default cwd, and treating `write_scratchpad` as a side-effect blocked read-only permission explanations. | Updated skill scripts to walk `Path(__file__).resolve().parents` to locate `data/orders.db`, and scoped `MUTATING_OR_EFFECT_TOOLS` strictly to external drafts, DB mutations, and sandbox code execution. |
+| **`gpt-6.2-sol` Rejecting Explicit `temperature` Parameter & Duplicate-Fraud Isolation** | Passing `temperature=0.0` explicitly to `gpt-6.2-sol` returned HTTP 400 (`Unsupported parameter: 'temperature'`), and reusing one order ID across test cases intentionally tripped our ledger duplicate-refund check. | Removed explicit `temperature` kwargs in `refund_workflow.py` LLM calls so `GPTClient` uses its model-safe defaults, and assigned distinct high-value test orders for escalation vs. HTTP tests. |
 
 ---
 
@@ -501,7 +539,23 @@ python -m challenges.ch10_harness.desk run --session-id ch10_demo --mode ask-on-
 python -m challenges.ch10_harness.desk run --resume ch10_demo
 
 # -------------------------------------------------------------
-# Test Suite (All 117 Tests, $0 cost, offline)
+# Challenge 11: Durable Workflows + Human in the Loop
+# -------------------------------------------------------------
+# 1. Start a durable refund workflow (pauses on amount > 5000)
+python -m challenges.ch11_durable_workflows.desk start --run-id ch11_demo "Apex Industrial Corp reports order ORD-2026-1485 arrived with damaged valves and requests a refund of 6718.81."
+
+# 2. Submit human decision (approve, reject, or edit amount) and resume
+python -m challenges.ch11_durable_workflows.desk decision ch11_demo --edit-amount 4500.00 --approver "M. Patel"
+
+# 3. Print full chronological transition timeline or list runs
+python -m challenges.ch11_durable_workflows.desk timeline ch11_demo
+python -m challenges.ch11_durable_workflows.desk list
+
+# 4. Run HTTP approval endpoint (POST /runs/{id}/decision)
+python -m challenges.ch11_durable_workflows.desk serve --host 127.0.0.1 --port 8766
+
+# -------------------------------------------------------------
+# Test Suite (All 122 Tests, $0 cost, offline)
 # -------------------------------------------------------------
 python -m pytest tests/ -v
 ```

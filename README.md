@@ -2,7 +2,7 @@
 
 An agentic AI engineering project implementing **Desk**, an intelligent customer operations assistant for **Meridian Supply Co.**, a premier B2B industrial distributor of valves, pumps, piping, flanges, gaskets, hardware, instrumentation, and plant safety gear.
 
-This repository implements the foundational architecture and **Challenges 1 through 10** of the *Agentic AI Engineering: 15 Progressive Coding Challenges*. The system is engineered to be clean, modular, and extensible, providing a solid foundation for future challenges (11–15) without restructuring existing core components.
+This repository implements the foundational architecture and **Challenges 1 through 11** of the *Agentic AI Engineering: 15 Progressive Coding Challenges*. The system is engineered to be clean, modular, and extensible, providing a solid foundation for future challenges (12–15) without restructuring existing core components.
 
 ---
 
@@ -86,17 +86,24 @@ ai-hackathon-2026/
 │   │   ├── agent.py             # Context-engineered ReAct loop + 60-step benchmark
 │   │   └── desk.py              # CLI (`run`, `ask`, `benchmark`, `memory`)
 │   │
-│   └── ch10_harness/
+│   ├── ch10_harness/
+│   │   ├── __init__.py
+│   │   ├── permissions.py       # Per-tool `allow`/`ask`/`deny` + argument rules & modes
+│   │   ├── hooks.py             # `AuditLogHook` & `VerifyBeforeFinishHook` callbacks
+│   │   ├── sandbox.py           # Network-disabled isolated Python/Docker execution sandbox
+│   │   ├── skills.py            # Progressive folder-based `SKILL.md` loader & script runner
+│   │   ├── skills/              # `delay-apology/` & `monthly-order-report/` skills + scripts
+│   │   ├── sessions.py          # Fsynced append-only JSONL log & `--resume <id>` state recovery
+│   │   ├── harness_tools.py     # `verify_work`, `run_python`, gated writes & `AGENTS.md` loader
+│   │   ├── agent.py             # Full governed harness ReAct loop
+│   │   └── desk.py              # Harness CLI (`run`, `--resume`, `skills`, `rules`, `sandbox-check`)
+│   │
+│   └── ch11_durable_workflows/
 │       ├── __init__.py
-│       ├── permissions.py       # Per-tool `allow`/`ask`/`deny` + argument rules & modes
-│       ├── hooks.py             # `AuditLogHook` & `VerifyBeforeFinishHook` callbacks
-│       ├── sandbox.py           # Network-disabled isolated Python/Docker execution sandbox
-│       ├── skills.py            # Progressive folder-based `SKILL.md` loader & script runner
-│       ├── skills/              # `delay-apology/` & `monthly-order-report/` skills + scripts
-│       ├── sessions.py          # Fsynced append-only JSONL log & `--resume <id>` state recovery
-│       ├── harness_tools.py     # `verify_work`, `run_python`, gated writes & `AGENTS.md` loader
-│       ├── agent.py             # Full governed harness ReAct loop
-│       └── desk.py              # Harness CLI (`run`, `--resume`, `skills`, `rules`, `sandbox-check`)
+│       ├── engine.py            # SQLite checkpointed state-graph engine, retries, idempotency, timeline
+│       ├── refund_workflow.py   # Fixed refund graph (chaining, parallel, routing, evaluator-optimiser)
+│       ├── approval_server.py   # HTTP approval endpoint (`GET /runs/{id}`, `POST /runs/{id}/decision`)
+│       └── desk.py              # Workflow CLI (`start`, `decision`, `timeline`, `serve`, `replay`)
 │
 ├── data/
 │   ├── catalog.csv              # 200 industrial supply items (MS-XXX-YYYY SKU format)
@@ -112,7 +119,7 @@ ai-hackathon-2026/
 │   ├── ch03/                    # extracted_orders.jsonl & evaluation_report.json
 │   └── needs_review/            # Failed/unresolved extractions routed for human review
 │
-├── tests/                       # Pytest test suite (117 automated tests)
+├── tests/                       # Pytest test suite (122 automated tests)
 │   ├── test_models.py
 │   ├── test_ch01.py
 │   ├── test_ch02.py
@@ -123,7 +130,8 @@ ai-hackathon-2026/
 │   ├── test_ch07.py
 │   ├── test_ch08.py
 │   ├── test_ch09.py
-│   └── test_ch10.py
+│   ├── test_ch10.py
+│   └── test_ch11.py
 │
 ├── docs/                        # Architecture & reference documentation
 │   └── WALKTHROUGH.md           # Comprehensive handbook & step-by-step challenge walkthrough
@@ -423,6 +431,21 @@ python -m challenges.ch10_harness.desk run --resume ch10_demo
 
 ---
 
+### Challenge 11 – Durable Workflows with Human in the Loop
+1. Start a durable refund workflow (pauses on amount `> 5000`), inspect its timeline, and submit an approve / reject / edit-amount decision:
+```bash
+python -m challenges.ch11_durable_workflows.desk start --run-id ch11_demo "Apex Industrial Corp reports order ORD-2026-1485 arrived with damaged valves and requests a refund of 6718.81."
+python -m challenges.ch11_durable_workflows.desk decision ch11_demo --edit-amount 4500.00 --approver "M. Patel"
+python -m challenges.ch11_durable_workflows.desk timeline ch11_demo
+```
+
+2. Optionally run the HTTP approval service (`GET /runs/{id}`, `POST /runs/{id}/decision`):
+```bash
+python -m challenges.ch11_durable_workflows.desk serve --host 127.0.0.1 --port 8766
+```
+
+---
+
 ## Running Tests
 
 Execute the full Pytest suite:
@@ -430,7 +453,7 @@ Execute the full Pytest suite:
 python -m pytest tests/ -v
 ```
 
-The test suite runs 117 comprehensive tests across all components without needing live API keys:
+The test suite runs 122 comprehensive tests across all components without needing live API keys:
 - Model client configuration and missing variable validation.
 - OpenAI Responses API and AnthropicFoundry Messages API mock integrations.
 - Exponential backoff retry logic on rate limits (429) and transient errors (500, timeouts).
@@ -444,4 +467,5 @@ The test suite runs 117 comprehensive tests across all components without needin
 - MCP `meridian-ops` server (tools/resources/prompts), stateless `2026-07-28` Streamable HTTP auth & read/write scope enforcement, third-party `filesystem` stdio discovery, and zero-hardcoded-tools MCP agent for Challenge 8.
 - Per-step token budget meter, file-backed tool-result pagination, goal-preserving compaction, `notes.md` scratchpad, on-demand tool loading, PII-guarded customer memory, prompt caching telemetry, and 60-step flat-token verification for Challenge 9.
 - Tool permission engine (`allow`/`ask`/`deny` + argument rules), `AuditLogHook` & `VerifyBeforeFinishHook`, isolated code sandbox (`no-network`, mounted workdir), dynamic `SKILL.md` folders, `AGENTS.md` project rules, and `SIGKILL`-resumable `--resume <id>` JSONL sessions for Challenge 10.
+- SQLite checkpointed durable refund workflow (`classify`, `fetch_order`, parallel `fraud || policy RAG`, AST `compute_amount`, router, interrupt/resume approve/reject/edit-amount HTTP & CLI, exact-once `refund_ledger` idempotency, retries/backoff, 2-round Evaluator-Optimiser, 24h SLA escalation & checkpoint replay) for Challenge 11.
 
