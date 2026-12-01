@@ -2,7 +2,7 @@
 
 An agentic AI engineering project implementing **Desk**, an intelligent customer operations assistant for **Meridian Supply Co.**, a premier B2B industrial distributor of valves, pumps, piping, flanges, gaskets, hardware, instrumentation, and plant safety gear.
 
-This repository implements the foundational architecture and **Challenges 1 through 12** of the *Agentic AI Engineering: 15 Progressive Coding Challenges*. The system is engineered to be clean, modular, and extensible, providing a solid foundation for future challenges (13–15) without restructuring existing core components.
+This repository implements the foundational architecture and **Challenges 1 through 13** of the *Agentic AI Engineering: 15 Progressive Coding Challenges*. The system is engineered to be clean, modular, and extensible, providing a solid foundation for future challenges (14–15) without restructuring existing core components.
 
 ---
 
@@ -105,13 +105,22 @@ ai-hackathon-2026/
 │   │   ├── approval_server.py   # HTTP approval endpoint (`GET /runs/{id}`, `POST /runs/{id}/decision`)
 │   │   └── desk.py              # Workflow CLI (`start`, `decision`, `timeline`, `serve`, `replay`)
 │   │
-│   └── ch12_multi_agent/
+│   ├── ch12_multi_agent/
+│   │   ├── __init__.py
+│   │   ├── blackboard.py        # File-based shared batch slices & artifact store (no giant messages)
+│   │   ├── subagents.py         # Isolated-context Pricing, Policy, Verifier & Summariser workers + budgets
+│   │   ├── a2a_server.py        # Starlette A2A JSON-RPC 2.0 server & Agent Card for Pricing Auditor
+│   │   ├── orchestrator.py      # Parallel orchestrator, retry/partial survival, baseline & key grader
+│   │   └── desk.py              # Multi-Agent CLI (`audit`, `compare`, `serve-a2a`)
+│   │
+│   └── ch13_evals/
 │       ├── __init__.py
-│       ├── blackboard.py        # File-based shared batch slices & artifact store (no giant messages)
-│       ├── subagents.py         # Isolated-context Pricing, Policy, Verifier & Summariser workers + budgets
-│       ├── a2a_server.py        # Starlette A2A JSON-RPC 2.0 server & Agent Card for Pricing Auditor
-│       ├── orchestrator.py      # Parallel orchestrator, retry/partial survival, baseline & key grader
-│       └── desk.py              # Multi-Agent CLI (`audit`, `compare`, `serve-a2a`)
+│       ├── otel_tracing.py      # OpenTelemetry SDK GenAI semantic spans + JSONL/OTLP exporter
+│       ├── dataset.py           # 55 cross-challenge tasks (incl. refuse/escalate) + 20 human labels
+│       ├── graders.py           # Code-based, calibrated LLM-as-judge (`κ`) & trajectory graders
+│       ├── runner.py            # Isolated multi-trial runner (`pass@k`/`pass^k`), CI gate & online sampler
+│       ├── error_analysis.py    # 20+ failed-trace tagging & Before/After regression comparison
+│       └── desk.py              # Evals CLI (`eval`, `calibrate`, `error-analysis`, `inspect-trace`)
 │
 ├── data/
 │   ├── catalog.csv              # 200 industrial supply items (MS-XXX-YYYY SKU format)
@@ -127,7 +136,7 @@ ai-hackathon-2026/
 │   ├── ch03/                    # extracted_orders.jsonl & evaluation_report.json
 │   └── needs_review/            # Failed/unresolved extractions routed for human review
 │
-├── tests/                       # Pytest test suite (127 automated tests)
+├── tests/                       # Pytest test suite (132 automated tests)
 │   ├── test_models.py
 │   ├── test_ch01.py
 │   ├── test_ch02.py
@@ -140,7 +149,8 @@ ai-hackathon-2026/
 │   ├── test_ch09.py
 │   ├── test_ch10.py
 │   ├── test_ch11.py
-│   └── test_ch12.py
+│   ├── test_ch12.py
+│   └── test_ch13.py
 │
 ├── docs/                        # Architecture & reference documentation
 │   └── WALKTHROUGH.md           # Comprehensive handbook & step-by-step challenge walkthrough
@@ -468,6 +478,20 @@ python -m challenges.ch12_multi_agent.desk compare --batch-size 50 --concurrency
 
 ---
 
+### Challenge 13 – Evals & Observability (OTel GenAI Spans + 55-Task CI Suite)
+1. Run the 55-task multi-trial eval suite & CI regression gate:
+```bash
+python -m challenges.ch13_evals.desk eval --trials 3 --min-pass-rate 0.90 --min-pass-all-k 0.85
+```
+
+2. Calibrate the LLM-as-judge vs. 20 human labels and run the 20-failed-trace error-analysis comparison:
+```bash
+python -m challenges.ch13_evals.desk calibrate --live
+python -m challenges.ch13_evals.desk error-analysis --trials 1
+```
+
+---
+
 ## Running Tests
 
 Execute the full Pytest suite:
@@ -475,7 +499,7 @@ Execute the full Pytest suite:
 python -m pytest tests/ -v
 ```
 
-The test suite runs 127 comprehensive tests across all components without needing live API keys:
+The test suite runs 132 comprehensive tests across all components without needing live API keys:
 - Model client configuration and missing variable validation.
 - OpenAI Responses API and AnthropicFoundry Messages API mock integrations.
 - Exponential backoff retry logic on rate limits (429) and transient errors (500, timeouts).
@@ -491,4 +515,5 @@ The test suite runs 127 comprehensive tests across all components without needin
 - Tool permission engine (`allow`/`ask`/`deny` + argument rules), `AuditLogHook` & `VerifyBeforeFinishHook`, isolated code sandbox (`no-network`, mounted workdir), dynamic `SKILL.md` folders, `AGENTS.md` project rules, and `SIGKILL`-resumable `--resume <id>` JSONL sessions for Challenge 10.
 - SQLite checkpointed durable refund workflow (`classify`, `fetch_order`, parallel `fraud || policy RAG`, AST `compute_amount`, router, interrupt/resume approve/reject/edit-amount HTTP & CLI, exact-once `refund_ledger` idempotency, retries/backoff, 2-round Evaluator-Optimiser, 24h SLA escalation & checkpoint replay) for Challenge 11.
 - Orchestrator, isolated parallel Pricing (via Starlette A2A JSON-RPC + Agent Card) & Policy subagents over file-based blackboard, independent Verifier, Summariser, fault-tolerant retries/partial reports, and Single-Agent vs. Multi-Agent wall-clock & cost comparison for Challenge 12.
+- OpenTelemetry GenAI semantic spans (`TracedModelClient`, JSONL + OTLP exporter), 55-task cross-challenge dataset, code/LLM-judge/trajectory graders with 20-sample human calibration (`κ`), isolated trial resets (`pass@k` vs. `pass^k`), CI regression gate, and 20-failed-trace error analysis for Challenge 13.
 
