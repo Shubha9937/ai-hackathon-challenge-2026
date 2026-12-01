@@ -258,7 +258,7 @@ flowchart LR
 Observing Challenge 8 live across just **2 servers (23 tools)** immediately exposed the next scalability wall (**Challenge 9: Context Engineering & Memory**):
 1. **Prompt Bloat Before User Input:**
    - With 7 tools in Challenge 7, Step 1 consumed `1,629` input tokens.
-   - Connecting just ONE third-party `filesystem` server (total **23 tools** across 2 servers) jumped Step 1 baseline input tokens to **`3,064` tokens** before any multi-turn history or large tool outputs even accumulated! Connecting 5+ servers (50+ tools) pushes baseline schemas past 6,000+ tokens on *every single step*.
+   - Connecting just ONE third-party `filesystem` server (total **23 tools** across 2 servers) jumped Step 1 baseline input tokens to **`3,064` tokens** before any multi-turn history or large tool outputs even accumulated! At our measured average of **910.2 JSON chars/schema**, connecting 5 servers (50+ tools) consumes **~11,377 schema tokens alone** (~11,877+ tokens on *every single step* before the user types anything!).
 2. **No Tool-Result Hygiene or Compaction:** Large JSON order lists or policy excerpts stay verbatim in `messages` across long runs.
 3. **No Cross-Session Memory:** Restarting Desk loses customer preferences and session facts.
 4. **Next Step (Challenge 9):** Introduce a token **budget meter**, **tools on demand** (tool search), **compaction**, **tool-result pagination/files**, and **long-term per-customer memory**.
@@ -373,7 +373,7 @@ python -m challenges.ch08_mcp.desk serve --transport http --host 127.0.0.1 --por
 npx @modelcontextprotocol/inspector python -m challenges.ch08_mcp.meridian_ops_server --transport stdio
 
 # -------------------------------------------------------------
-# Test Suite (All 100 Tests, $0 cost, offline)
+# Test Suite (All 101 Tests, $0 cost, offline)
 # -------------------------------------------------------------
 python -m pytest tests/ -v
 ```

@@ -394,3 +394,76 @@ def test_stdio_multi_server_end_to_end_zero_llm_cost():
 def test_cli_empty_task_error():
     from challenges.ch08_mcp.desk import main
     assert main(["run", "   "]) == 1
+
+
+def test_live_tcp_streamable_http_client_to_server():
+    """Verify full TCP HTTP round-trip: desk serve --transport http <-> MCPAgentToolManager."""
+    import socket
+    import subprocess
+    import sys
+    import time
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "challenges.ch08_mcp.desk",
+            "serve",
+            "--transport",
+            "http",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    try:
+        url = f"http://127.0.0.1:{port}/mcp"
+        # Wait until uvicorn binds port
+        ready = False
+        for _ in range(30):
+            try:
+                r = httpx2.post(url, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, timeout=1.0)
+                assert r.status_code == 401
+                ready = True
+                break
+            except Exception:
+                time.sleep(0.2)
+        assert ready, "HTTP MCP server did not start in time"
+
+        async def _verify_client():
+            cfgs = {
+                "meridian-http": MCPServerConfig(
+                    transport="streamable_http",
+                    url=url,
+                    token=DEFAULT_READ_TOKEN,
+                )
+            }
+            async with MCPAgentToolManager(cfgs) as mgr:
+                assert "get_order" in mgr.server_infos["meridian-http"].tools
+                ok_log = await mgr.execute_tool_call(
+                    ToolCall(id="tcp1", name="get_order", arguments={"order_id": "ORD-2026-1008"})
+                )
+                assert ok_log.ok is True
+                assert "Apex Industrial Corp" in ok_log.result_json
+
+                denied_log = await mgr.execute_tool_call(
+                    ToolCall(
+                        id="tcp2",
+                        name="draft_email",
+                        arguments={"to": "a@b.com", "subject": "Test", "body": "Read token must fail."},
+                    )
+                )
+                assert denied_log.ok is False
+                assert "requires 'write' scope" in (denied_log.error or "")
+
+        asyncio.run(_verify_client())
+    finally:
+        proc.terminate()
+        proc.wait(timeout=5)

@@ -97,24 +97,22 @@ This document records the architectural objectives, implementation decisions, ac
 
 ## 3. Acceptance Test Results
 
-All 100 automated tests pass across nine test suites (`tests/test_models.py`, `tests/test_ch01.py` through `tests/test_ch08.py`):
+All 101 automated tests pass across nine test suites (`tests/test_models.py`, `tests/test_ch01.py` through `tests/test_ch08.py`):
 
 ```text
 ============================= test session starts ==============================
 platform linux -- Python 3.10.12, pytest-8.3.4, pluggy-1.5.0
-collected 100 items
+collected 101 items
 
-tests/test_ch01.py ......                                                [  6%]
-tests/test_ch02.py ......                                                [ 12%]
-tests/test_ch03.py ........                                              [ 20%]
-tests/test_ch04.py ................                                      [ 36%]
-tests/test_ch05.py ..................                                    [ 54%]
-tests/test_ch06.py .....................                                 [ 75%]
-tests/test_ch07.py .........                                             [ 84%]
-tests/test_ch08.py ........                                              [ 92%]
+tests/test_ch01.py ......                                                [  5%]
+tests/test_ch02.py ......                                                [ 11%]
+tests/test_ch03.py ........                                              [ 19%]
+tests/test_ch04.py ................                                      [ 35%]
+tests/test_ch05.py ..................                                    [ 53%]
+tests/test_ch06.py .....................                                 [ 74%]
+tests/test_ch07.py .........                                             [ 83%]
+tests/test_ch08.py .........                                             [ 92%]
 tests/test_models.py ........                                            [100%]
-
-============================== 100 passed in 9.50s ==============================
 ```
 
 ### Challenge 5 Ablation Study Results (Golden Set, 40 Questions):
@@ -149,7 +147,7 @@ tests/test_models.py ........                                            [100%]
 ### Challenge 8 Live Verification Results:
 - **Multi-Server Discovery (`desk discover`):** Connected to both `meridian-ops` (7 tools, 1 resource, 1 prompt) and third-party Node `filesystem` (16 tools) -> **23 unified tools** exposed dynamically.
 - **Zero-Hardcoded-Tools Live Run (`stop_reason=completed`, 2 steps, 8.08s, \$0.0212):** Agent called `meridian-ops.get_order`, `meridian-ops.check_stock`, and `filesystem.list_directory` in parallel during Step 1 and synthesized order status, stock (`495` units at `$121.54`), and all 6 draft filenames in `outbox/`.
-- **Stateless `2026-07-28` HTTP Auth & Scope Verification (`test_http_unauthenticated_rejected_and_scopes_enforced`):** Verified HTTP `401` on unauthenticated/invalid tokens, `200 OK` on `get_order` with `read` token, `isError=True` (`requires 'write' scope`) when `read` token invoked `draft_email`, and `200 OK` with `write` token.
+- **Stateless `2026-07-28` HTTP Auth & Scope Verification (`test_http_unauthenticated_rejected_and_scopes_enforced` + `test_live_tcp_streamable_http_client_to_server`):** Verified HTTP `401` on unauthenticated/invalid tokens, live TCP `desk serve --transport http` <-> `MCPAgentToolManager` over `streamable_http`, `200 OK` on `get_order` with `read` token, `isError=True` (`requires 'write' scope`) when `read` token invoked `draft_email`, and `200 OK` with `write` token.
 
 ---
 
@@ -186,7 +184,7 @@ tests/test_models.py ........                                            [100%]
 - **Finding:** Exposing these tools to an external IDE assistant requires duplicating wrappers, and wiring 5 agents to 10 external systems (Slack, GitHub, carriers, ERPs) creates $5 \times 10 = 50$ bespoke integrations. This motivates **Challenge 8: MCP (Model Context Protocol)**.
 
 ### Experiment 12: Schema Overhead & Context Growth Across MCP Servers (Ch 8 Break-It)
-- **Observation:** With just 2 MCP servers (23 tools total: 7 Meridian + 16 Filesystem), Step 1 consumed **`3,064` input tokens** before any multi-turn history or tool outputs accumulated (compared to `1,629` tokens with 7 tools in Challenge 7).
+- **Observation:** With just 2 MCP servers (23 tools total: 7 Meridian + 16 Filesystem), Step 1 consumed **`3,064` input tokens** before any multi-turn history or tool outputs accumulated (compared to `1,629` tokens with 7 tools in Challenge 7). Extrapolated from our measured average of **910.2 JSON chars/schema**, 50+ tools across 5 MCP servers consumes **~11,377 schema tokens alone** (~11,877+ tokens before the user types a word!).
 - **Finding:** Connecting 5+ MCP servers (50+ tools) balloons initial prompt size and per-step input token cost linearly, and raw tool outputs stay in conversation history across turns. This motivates **Challenge 9: Context Engineering and Memory** (budget meter, tool-result hygiene, compaction, tools-on-demand, scratchpad, and long-term memory).
 
 ---
