@@ -1,6 +1,6 @@
 # NOTES: AI Hackathon 2026 – Desk
 
-This document records the architectural objectives, implementation decisions, acceptance test results, "break-it" experiments, observations, and forward-looking improvements for Challenges 1, 2, 3, 4, 5, and 6.
+This document records the architectural objectives, implementation decisions, acceptance test results, "break-it" experiments, observations, and forward-looking improvements for Challenges 1 through 7.
 
 ---
 
@@ -54,6 +54,13 @@ This document records the architectural objectives, implementation decisions, ac
 - Support multiple parallel tool calls in a single round, and log every invocation (`ToolExecutionLog`).
 - Demonstrate live database order lookup, deterministic calculator math, and graceful handling of unknown order IDs.
 
+### Challenge 7 – The Agent Loop, From Scratch
+- Implement an iterative ReAct loop over raw SDKs (`chat_with_tools`) with zero agent frameworks.
+- Enforce 4 stop conditions: `max_steps`, `max_tokens_budget` / `max_cost_usd`, `timeout_seconds`, and a repeat-call detector (`(tool_name, sorted_args)`).
+- Add `search_orders(...)` customer/delay discovery tool and write tool `draft_email(to, subject, body)` saving locally to `outbox/` without sending.
+- Treat retrieval as Agentic RAG (`search_policies` invoked and refined iteratively by the model).
+- Render a readable per-step trace (tool, arguments, result size in chars, tokens used, USD cost).
+
 ---
 
 ## 2. Implementation Decisions
@@ -76,27 +83,30 @@ This document records the architectural objectives, implementation decisions, ac
 | **Native Tool Adapters** | Added canonical `ToolDefinition`, `ToolCall`, and `chat_with_tools()` across `GPTClient` (Responses API `function_call`/`function_call_output`) and `ClaudeClient` (Messages API `tool_use`/`tool_result`). | Supports parallel tool calls cleanly across both providers without introducing agent frameworks. |
 | **Safe AST Calculator** | Implemented `safe_evaluate()` via `ast.parse` whitelist instead of `eval()`. | Prevents code injection and handles invalid syntax or division by zero safely. |
 | **Pydantic Tool Validation** | `MeridianToolRegistry.execute_tool_call()` validates every tool call with Pydantic before invoking handlers and catches all runtime errors as structured JSON. | Allows models to self-correct or answer gracefully on unknown order IDs or bad args without process crashes. |
+| **Hand-Rolled ReAct Loop** | Custom loop in `challenges/ch07_agent_loop/agent.py` checking 4 stop conditions before/during every round. | Enforces hard safety boundaries (`max_steps`, budget, timeout, repeat-call detector) with zero framework opacity. |
+| **Dry-Run Outbox Tool** | `draft_email()` writes timestamped `.md` drafts to `outbox/` with `Status: DRAFT (Not Sent)`. | Demonstrates actionable side effects safely without risking unauthorized external email transmission. |
 
 ---
 
 ## 3. Acceptance Test Results
 
-All 83 automated tests pass across seven test suites (`tests/test_models.py`, `tests/test_ch01.py`, `tests/test_ch02.py`, `tests/test_ch03.py`, `tests/test_ch04.py`, `tests/test_ch05.py`, `tests/test_ch06.py`):
+All 92 automated tests pass across eight test suites (`tests/test_models.py`, `tests/test_ch01.py` through `tests/test_ch07.py`):
 
 ```text
 ============================= test session starts ==============================
 platform linux -- Python 3.10.12, pytest-8.3.4, pluggy-1.5.0
-collected 83 items
+collected 92 items
 
-tests/test_ch01.py ......                                                [  7%]
-tests/test_ch02.py ......                                                [ 14%]
-tests/test_ch03.py ........                                              [ 24%]
-tests/test_ch04.py ................                                      [ 43%]
-tests/test_ch05.py ..................                                    [ 65%]
-tests/test_ch06.py .....................                                 [ 90%]
+tests/test_ch01.py ......                                                [  6%]
+tests/test_ch02.py ......                                                [ 13%]
+tests/test_ch03.py ........                                              [ 21%]
+tests/test_ch04.py ................                                      [ 39%]
+tests/test_ch05.py ..................                                    [ 58%]
+tests/test_ch06.py .....................                                 [ 81%]
+tests/test_ch07.py .........                                             [ 91%]
 tests/test_models.py ........                                            [100%]
 
-============================== 83 passed in 4.65s ==============================
+============================== 92 passed in 5.12s ==============================
 ```
 
 ### Challenge 5 Ablation Study Results (Golden Set, 40 Questions):
@@ -122,6 +132,11 @@ tests/test_models.py ........                                            [100%]
 - **Deterministic Math & Parallel Calls (`calculate` x3):** Computed 340 units $\times$ \$1,875 with 12% discount in one round (`$637,500.00`, `-$76,500.00`, net `$561,000.00`).
 - **Unknown Order Graceful Recovery:** Queried `MS-10422` $\to$ Logged `TOOL CALL ERR`, returned structured error JSON, and Desk politely asked the user to confirm the order number.
 - **Claude Tool Integration:** Verified AnthropicFoundry `tool_use` / `tool_result` round-trip on `check_stock` for `MS-VLV-0200`.
+
+### Challenge 7 Live Verification Results:
+- **End-to-End Apex Task (`stop_reason=completed`, 5 steps, 18.57s, \$0.0614):** Agent autonomously searched `orders.db` for delayed Apex orders, verified stock on all 4 SKUs (`MS-SAF-2090`, `MS-FAS-1360`, `MS-FAS-1570`, `MS-PIP-0800`), ran `get_order` + iterative `search_policies` queries, and saved a consolidated apology draft with `[standard_shipping_policy.md#2_transit_times_1]` citation into `outbox/`.
+- **5-Order Batch Apex Run + JSON Recovery:** Successfully checked all 13 SKUs across 5 delayed Apex orders and saved 5 individual drafts; when parallel step 5 clipped the 4th draft string (`parse_error`), the agent self-corrected and drafted the remaining orders on step 6 before stopping cleanly at the token budget (`34,876 / 30,000`).
+- **Impossible Task Budget Guard (`stop_reason=budget_exceeded`):** Halted cleanly after 2 steps (`5,317 / 2,500` tokens, \$0.0160) and reported the exact catalog & shipping search progress managed.
 
 ---
 
@@ -153,10 +168,14 @@ tests/test_models.py ........                                            [100%]
 - **Observation:** In Round 1, Desk queried `search_policies`. Upon receiving the response, it requested an additional round of policy/lookup calls, hitting `[Single-round tool limit reached in Challenge 6]`. Similarly, when Claude looked up `check_stock('MS-VLV-0200')` first to discover unit price `$121.54`, it needed a second dependent round to call `calculate('25 * 121.54')`.
 - **Finding:** One round of tool calls cannot handle dependent multi-step workflows where step $N+1$ depends on the output of step $N$. This motivates **Challenge 7: The Agent Loop (from scratch)**.
 
+### Experiment 11: Tool Coupling & N×M Integration Wall (Ch 7 Break-It)
+- **Observation:** While our Challenge 7 agent loop executes end-to-end tasks reliably inside Python, all tools (`search_orders`, `get_order`, `check_stock`, `search_policies`) are tightly coupled to local Python registries inside this single repository.
+- **Finding:** Exposing these tools to an external IDE assistant requires duplicating wrappers, and wiring 5 agents to 10 external systems (Slack, GitHub, carriers, ERPs) creates $5 \times 10 = 50$ bespoke integrations. This motivates **Challenge 8: MCP (Model Context Protocol)**.
+
 ---
 
-## 5. Future Roadmap & Readiness for Challenges 7–15
+## 5. Future Roadmap & Readiness for Challenges 8–15
 
-The current architecture directly prepares Desk for upcoming challenges:
-- **Challenge 7 (The Agent Loop):** Wraps `chat_with_tools()` and `MeridianToolRegistry` in a self-directed ReAct loop with step/token/cost/timeout/repeat-call stop conditions, a `draft_email` outbox tool, and customer order search.
-- **Challenge 8+ (MCP & Durable Workflows):** Exposes `MeridianToolRegistry` capabilities behind Model Context Protocol servers.
+The current architecture transitions from raw-SDK loops (Challenges 1–7) to interoperable protocols and frameworks:
+- **Challenge 8 (MCP):** Expose Meridian order/catalog/stock tools, policy resources, and apology prompts via an MCP server (`meridian-ops`) over stdio & Streamable HTTP with token auth scopes, and turn Desk into an MCP client.
+- **Challenge 9+ (Context Engineering, Harness, Durable Workflows & Multi-Agent):** Layer context compaction, permissions/hooks, durable human approvals, and parallel subagents on top of MCP.

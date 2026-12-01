@@ -1,7 +1,7 @@
 # Desk Engineering Handbook & Challenge Walkthrough
 **AI Hackathon 2026 – Meridian Supply Co. Desk Assistant**
 
-This handbook is your companion guide for everything built in this repository. It explains the concepts, the architectural decisions, the code structure, the real bugs encountered, and the exact commands to run for **Challenges 1 through 6**.
+This handbook is your companion guide for everything built in this repository. It explains the concepts, the architectural decisions, the code structure, the real bugs encountered, and the exact commands to run for **Challenges 1 through 7**.
 
 ---
 
@@ -13,9 +13,10 @@ This handbook is your companion guide for everything built in this repository. I
 5. [Challenge 4: Naive RAG (Vector Ingestion, Citations & Guardrails)](#challenge-4-naive-rag)
 6. [Challenge 5: Advanced RAG, Measured (Hybrid Search, Reranking & Ablation)](#challenge-5-advanced-rag-measured)
 7. [Challenge 6: Tool Calling (SQLite, Catalog, Safe Calculator & Policy RAG)](#challenge-6-tool-calling)
-8. [The "Break It" Laboratory: Why Single-Round Tools Hit a Wall](#the-break-it-laboratory-why-single-round-tools-hit-a-wall)
-9. [Engineering Gotchas & Solutions Log](#engineering-gotchas--solutions-log)
-10. [CLI Commands Quick Reference](#cli-commands-quick-reference)
+8. [Challenge 7: The Agent Loop, From Scratch (ReAct, Stop Conditions & Outbox)](#challenge-7-the-agent-loop-from-scratch)
+9. [The "Break It" Laboratory: Why Hard-Wired Agents Need MCP](#the-break-it-laboratory-why-hard-wired-agents-need-mcp)
+10. [Engineering Gotchas & Solutions Log](#engineering-gotchas--solutions-log)
+11. [CLI Commands Quick Reference](#cli-commands-quick-reference)
 
 ---
 
@@ -176,22 +177,60 @@ flowchart LR
 
 ---
 
-## The "Break It" Laboratory: Why Single-Round Tools Hit a Wall
+## Challenge 7: The Agent Loop, From Scratch
 
-In Challenge 6, we tested the required multi-step Break-It prompt on our live build:
+### 1. Goal
+Build a clean ~150-line autonomous ReAct loop directly over raw model SDKs (**zero agent frameworks**) so Desk can plan and execute multi-step dependent workflows end to end:
+1. **The ReAct Loop (`run_agent_loop`):**
+   - Call the model with full message history and tools.
+   - Execute any returned tool calls, append `role="tool"` results, and loop again until the model emits a final answer with zero tool calls.
+2. **Four Explicit Guardrails / Stop Conditions:**
+   - **Max Steps (`max_steps`):** Bounds total reasoning rounds.
+   - **Token & USD Budget (`max_tokens_budget`, `max_cost_usd`):** Halts safely before runaway spending.
+   - **Wall-Clock Timeout (`timeout_seconds`):** Prevents hanging loops.
+   - **Repeat-Call Detector (`max_repeated_calls`):** Tracks canonical `(tool_name, sorted_json_args)` signatures and stops immediately if the agent calls the exact same tool with identical arguments redundantly.
+3. **New Multi-Step & Write Tools (`AgentToolRegistry`):**
+   - `search_orders(customer, status, min_days_delayed, include_items, limit)` — Discovers matching/overdue orders in `orders.db`.
+   - `draft_email(to, subject, body)` — Saves formatted apology/update drafts locally to `outbox/` without transmitting anything.
+   - `write_todo_list(todos)` — Optional `--with-todo` checklist planner (Stretch feature).
+4. **Agentic RAG:**
+   - `search_policies(query)` is now a pure agent tool: Desk decides autonomously when to search, how to refine queries when initial results lack a clause, and when to stop searching.
+5. **Readable Per-Step Trace:**
+   - Prints token consumption, cost, latency, tool arguments, `OK`/`ERR`, and `result_size` chars at every step.
 
-### Break-It: Multi-Step Dependent Chain
-- **Question:** *"For every Apex Industries order delayed more than 5 days, check whether the items are back in stock and draft an apology quoting the right policy clause."*
-- **What happened:** In Round 1, Desk emitted a `search_policies` call. After receiving the policy excerpts, Desk needed additional dependent rounds (searching more policy variations, listing customer orders, inspecting each delayed order's line items, checking stock per SKU, and drafting the apology). Because Challenge 6 intentionally allows only **1 round of tool calls**, Desk stopped with:
-  `[Single-round tool limit reached in Challenge 6] The model requested an additional dependent round of tools: search_policies(...)`
-- **Also observed with Claude:** Even a seemingly 2-step lookup (*"Check stock and unit price for MS-VLV-0200, and calculate the cost for 25 units"*) required Round 1 for `check_stock` and a dependent Round 2 for `calculate('25 * 121.54')` because the price wasn't known until Round 1 returned!
-- **Next Step:** We need **Challenge 7: The Agent Loop (ReAct Loop)** so the model can inspect tool outputs, decide the next tool call, and iterate until the task completes cleanly within step/cost/timeout guardrails.
+### 2. Key Files
+- `challenges/ch07_agent_loop/tools.py`: `AgentToolRegistry` extending `MeridianToolRegistry` with `search_orders`, `draft_email`, and optional `write_todo_list`.
+- `challenges/ch07_agent_loop/agent.py`: Custom ReAct loop (`run_agent_loop`), `AgentConfig`, 4 stop conditions, partial progress reporter, and `format_trace()`.
+- `challenges/ch07_agent_loop/desk.py`: CLI supporting `run` / `ask`, budget/step/timeout flags, `--with-todo`, and `--no-trace`.
+
+### 3. The Autonomous ReAct Loop
+```mermaid
+flowchart TD
+    Task[User Multi-Step Task] --> Guard{Check Step / Budget / Timeout}
+    Guard -->|Exceeded| Partial[Report Managed Progress & Stop]
+    Guard -->|OK| Model[Model.chat_with_tools]
+    Model -->|No Tool Calls| Done[Return Grounded Final Answer]
+    Model -->|Emits ToolCalls| Repeat{Repeated Same Args?}
+    Repeat -->|Yes| Partial
+    Repeat -->|No| Exec[Validate & Run Tools -> Record Trace]
+    Exec -->|Append role=tool results| Guard
+```
+
+---
+
+## The "Break It" Laboratory: Why Hard-Wired Agents Need MCP
+
+Challenge 7 completes our raw-SDK journey (Challenges 1–7). Looking at what happens next exposes the architectural bottleneck solved in **Stage 3/4 (Challenge 8: MCP)**:
+1. **Tool Reusability Problem:** Right now `search_orders`, `get_order`, and `check_stock` are hard-wired Python methods inside `challenges/`. If a teammate wants these exact order tools inside their IDE assistant or another app, they cannot connect directly.
+2. **Custom Glue Overhead:** Adding a shipping-carrier API, Slack, or GitHub inside `tools.py` forces custom schemas, auth code, and retry glue per tool.
+3. **The $N \times M$ Integration Explosion:** Supporting $5$ agents across $10$ backend systems requires $5 \times 10 = 50$ separate bespoke integrations.
+4. **Next Step (Challenge 8):** Standardize tool, resource, and prompt exposure behind the **Model Context Protocol (MCP)** so servers and clients decouple cleanly.
 
 ---
 
 ## Engineering Gotchas & Solutions Log
 
-Here are the real engineering problems encountered and solved across Challenges 1 through 6:
+Here are the real engineering problems encountered and solved across Challenges 1 through 7:
 
 | Issue | Root Cause | Solution Implemented |
 | :--- | :--- | :--- |
@@ -204,6 +243,7 @@ Here are the real engineering problems encountered and solved across Challenges 
 | **Table Splitting Across Arbitrary Word Strides** | Naive fixed token chunking cuts markdown tables in half, detaching column headers from data rows. | Implemented structure-aware chunking in `challenges/ch05_advanced_rag/chunker.py`, ensuring all tables remain intact in a single section chunk with injected document context. |
 | **`MagicMock(name=...)` Collision in Tool Tests** | `unittest.mock.MagicMock(name="check_stock")` sets the mock's display label instead of `.name`, causing Pydantic validation errors on `ToolCall.name`. | Switched mock SDK tool call items to `types.SimpleNamespace` in tests so `.name`, `.call_id`, and `.arguments` return exact strings. |
 | **Anthropic Multi-Tool Turn Sequencing** | When a model requests 2+ tools at once, emitting separate `"role": "user"` messages per `tool_result` violates Anthropic's alternating turn rule. | Updated `ClaudeClient.chat_with_tools()` to merge consecutive `role == "tool"` messages into a single `"user"` message containing multiple `tool_result` blocks. |
+| **Output Token Clipping Mid-JSON in Parallel Drafts** | Generating 4+ long email JSON payloads in one parallel step with `max_output_tokens=900` truncated the 4th string (`Unterminated string`). | Our `parse_error` detector caught the clipped JSON safely as `ERR` so the loop stayed alive and recovered in the next step; raised default `max_output_tokens` to `1500` in `AgentConfig`. |
 
 ---
 
@@ -269,7 +309,16 @@ python -m challenges.ch06_tool_calling.desk ask --debug "What is a 12% bulk disc
 python -m challenges.ch06_tool_calling.desk ask --debug "Where is order MS-10422 right now?"
 
 # -------------------------------------------------------------
-# Test Suite (All 83 Tests, $0 cost, offline)
+# Challenge 7: The Agent Loop (From Scratch, Raw SDKs)
+# -------------------------------------------------------------
+# 1. End-to-end Apex delayed orders workflow with outbox draft
+python -m challenges.ch07_agent_loop.desk run --max-steps 8 "Find Apex Industrial Corp's 2 most recent orders delayed more than 5 days, check whether their items are in stock, check our shipping policy, and draft one consolidated apology email to outbox/ quoting the policy clause."
+
+# 2. Budget-bounded impossible task (stops on budget and reports progress)
+python -m challenges.ch07_agent_loop.desk run --max-tokens-budget 2500 --max-steps 6 "Search every single product category in the catalog separately, find the cheapest item in each, and compute a multi-tier freight discount table across all 8 categories."
+
+# -------------------------------------------------------------
+# Test Suite (All 92 Tests, $0 cost, offline)
 # -------------------------------------------------------------
 python -m pytest tests/ -v
 ```

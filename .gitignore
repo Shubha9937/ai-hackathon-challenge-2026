@@ -41,6 +41,8 @@ outputs/ch03/*
 !outputs/ch03/.gitkeep
 outputs/needs_review/*
 !outputs/needs_review/.gitkeep
+outbox/*
+!outbox/.gitkeep
 data/chroma_db/
 data/chroma_db_v2/
 

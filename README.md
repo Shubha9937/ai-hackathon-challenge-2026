@@ -2,7 +2,7 @@
 
 An agentic AI engineering project implementing **Desk**, an intelligent customer operations assistant for **Meridian Supply Co.**, a premier B2B industrial distributor of valves, pumps, piping, flanges, gaskets, hardware, instrumentation, and plant safety gear.
 
-This repository implements the foundational architecture and **Challenges 1 through 6** of the *Agentic AI Engineering: 15 Progressive Coding Challenges*. The system is engineered to be clean, modular, and extensible, providing a solid foundation for future challenges (7–15) without restructuring existing core components.
+This repository implements the foundational architecture and **Challenges 1 through 7** of the *Agentic AI Engineering: 15 Progressive Coding Challenges*. The system is engineered to be clean, modular, and extensible, providing a solid foundation for future challenges (8–15) without restructuring existing core components.
 
 ---
 
@@ -56,11 +56,17 @@ ai-hackathon-2026/
 │   │   ├── evaluator.py         # 40-question golden evaluation set runner & 5-step ablation table
 │   │   └── desk.py              # Advanced RAG CLI (ingest, ask, ablate, eval)
 │   │
-│   └── ch06_tool_calling/
+│   ├── ch06_tool_calling/
+│   │   ├── __init__.py
+│   │   ├── calculator.py        # Safe AST-based arithmetic expression evaluator (no eval)
+│   │   ├── tools.py             # Pydantic-validated tools (DB, catalog, stock, math, policy RAG)
+│   │   └── desk.py              # Single-round tool calling orchestrator & CLI (--debug, --vague-tool)
+│   │
+│   └── ch07_agent_loop/
 │       ├── __init__.py
-│       ├── calculator.py        # Safe AST-based arithmetic expression evaluator (no eval)
-│       ├── tools.py             # Pydantic-validated tools (DB, catalog, stock, math, policy RAG)
-│       └── desk.py              # Single-round tool calling orchestrator & CLI (--debug, --vague-tool)
+│       ├── tools.py             # Extended tool registry (search_orders, draft_email, todo_list)
+│       ├── agent.py             # Custom ReAct loop with 4 stop conditions & per-step trace
+│       └── desk.py              # Agent loop CLI (run, ask, budget/step/timeout flags)
 │
 ├── data/
 │   ├── catalog.csv              # 200 industrial supply items (MS-XXX-YYYY SKU format)
@@ -70,19 +76,21 @@ ai-hackathon-2026/
 │   ├── policies/                # 12 Markdown policies with tables & contradictory rules
 │   └── emails/                  # 30 customer emails and ground_truth.json
 │
+├── outbox/                      # Drafted customer emails saved locally (never transmitted)
 ├── sessions/                    # Saved JSON conversation sessions
 ├── outputs/
 │   ├── ch03/                    # extracted_orders.jsonl & evaluation_report.json
 │   └── needs_review/            # Failed/unresolved extractions routed for human review
 │
-├── tests/                       # Pytest test suite (83 automated tests)
+├── tests/                       # Pytest test suite (92 automated tests)
 │   ├── test_models.py
 │   ├── test_ch01.py
 │   ├── test_ch02.py
 │   ├── test_ch03.py
 │   ├── test_ch04.py
 │   ├── test_ch05.py
-│   └── test_ch06.py
+│   ├── test_ch06.py
+│   └── test_ch07.py
 │
 ├── docs/                        # Architecture & reference documentation
 │   └── WALKTHROUGH.md           # Comprehensive handbook & step-by-step challenge walkthrough
@@ -320,6 +328,19 @@ python -m challenges.ch06_tool_calling.desk ask --debug "Where is order MS-10422
 
 ---
 
+### Challenge 7 – The Agent Loop, From Scratch (ReAct + Guardrails)
+1. Execute the multi-step Apex delayed-order & outbox draft workflow in one autonomous run:
+```bash
+python -m challenges.ch07_agent_loop.desk run --max-steps 8 "Find Apex Industrial Corp's 2 most recent orders delayed more than 5 days, check whether their items are in stock, check our shipping policy, and draft one consolidated apology email to outbox/ quoting the policy clause."
+```
+
+2. Verify budget / step / timeout / repeat-call stop conditions on a deliberately impossible task:
+```bash
+python -m challenges.ch07_agent_loop.desk run --max-tokens-budget 2500 --max-steps 6 "Search every single product category in the catalog separately, find the cheapest item in each, and compute a multi-tier freight discount table across all 8 categories."
+```
+
+---
+
 ## Running Tests
 
 Execute the full Pytest suite:
@@ -327,7 +348,7 @@ Execute the full Pytest suite:
 python -m pytest tests/ -v
 ```
 
-The test suite runs 83 comprehensive tests across all components without needing live API keys:
+The test suite runs 92 comprehensive tests across all components without needing live API keys:
 - Model client configuration and missing variable validation.
 - OpenAI Responses API and AnthropicFoundry Messages API mock integrations.
 - Exponential backoff retry logic on rate limits (429) and transient errors (500, timeouts).
@@ -337,4 +358,5 @@ The test suite runs 83 comprehensive tests across all components without needing
 - Document chunking, citations, and negative refusal guardrails for Challenge 4.
 - Structure-aware chunking, BM25 tokenizer, RRF hybrid fusion, temporal metadata filtering, query rewriting, and ablation metrics for Challenge 5.
 - Safe AST arithmetic calculator, Pydantic tool validation, parallel tool execution, and GPT/Claude native tool-calling adapters for Challenge 6.
+- Custom ReAct loop, `search_orders`, `draft_email` outbox, per-step tracing, and all 4 stop conditions (`max_steps`, `budget_exceeded`, `timeout`, `repeated_tool_call`) for Challenge 7.
 
