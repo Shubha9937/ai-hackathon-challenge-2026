@@ -98,12 +98,19 @@ class ClaudeClient(BaseModelClient):
 
     def generate(
         self,
-        prompt: str,
+        prompt: str | List[ChatMessage],
         system: Optional[str] = None,
         max_tokens: Optional[int] = None,
         temperature: Optional[float] = None,
     ) -> ModelResponse:
-        """Single turn call via Messages API."""
+        """Single turn call via Messages API (delegates to chat() if given ChatMessage list)."""
+        if isinstance(prompt, list):
+            return self.chat(
+                messages=prompt,
+                system=system,
+                max_tokens=max_tokens,
+                temperature=temperature,
+            )
         start_time = time.perf_counter()
 
         def _call() -> Any:

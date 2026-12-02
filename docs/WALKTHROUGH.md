@@ -514,9 +514,37 @@ Desk is now observable and defended—yet still runs as a single-user local CLI/
 
 ---
 
+## Challenge 15: Capstone — Desk in Production
+
+**Directory:** `challenges/ch15_production/` | **Architecture:** [docs/ARCHITECTURE.md](file:///home/sp/ai-hackathon-2026/docs/ARCHITECTURE.md) | **Runbook:** [docs/ONCALL_RUNBOOK.md](file:///home/sp/ai-hackathon-2026/docs/ONCALL_RUNBOOK.md)
+
+The final capstone transforms Desk from a single-user local script into a **multi-user, multi-tenant AI platform** with resilient provider failover, durable background queues, cost attribution, observability dashboards, and eval-gated releases.
+
+### 1. Core Architectural Components
+1. **Stateless API Service & Resumable Worker Queue (`server.py`, `storage.py`):**
+   - **SSE Streaming Chat:** `POST /v1/chat/stream` streams real-time deltas and completion metadata over Server-Sent Events (`sse-starlette`).
+   - **Background Jobs + Webhooks:** `POST /v1/jobs` (`202 Accepted`), `GET /v1/jobs/{job_id}`, `GET /v1/jobs/{job_id}/events`, and `POST /v1/webhooks/approvals/{job_id}` decouple long-running tasks from HTTP connections.
+   - **Durable Crash Recovery:** `BackgroundJobWorker` checkpoints each job step in SQLite WAL (`prod_store/platform.db`) inside an isolated per-session workdir; a fresh worker automatically claims and resumes interrupted `running` jobs from `checkpoint_step + 1`.
+2. **Identity & Strict Tenant Isolation (`tenant_isolation.py`):**
+   - Bearer token authentication resolves `TenantPrincipal(user_id, tenant_id, role, permission_mode, tenant_budget_usd)` propagated cleanly through API -> Gateway -> Jobs -> Storage.
+   - Isolates customer memory (`tenants/<tenant_id>/customers/`) and document search indexes (`tenants/<tenant_id>/vectors/`) strictly per tenant.
+3. **Custom Thin AI Gateway (`gateway.py`):**
+   - Unified endpoint in front of `gpt-6.2-sol` and `claude-sonnet-5-5`: performs **model routing** (`fast_cheap` classification vs. `strong_planning`), **automatic provider failover**, **retries**, **response caching**, **per-user/tenant budgets**, **Ch14 input/output guardrails + PII-redacted OTel tracing**, and writes every token/dollar to `usage_ledger`.
+4. **Release Process & Observability (`release.py`, `desk.py`):**
+   - Versioned configs (`v1.0.0`, canary %, shadow mode), one-command **`desk deploy`** gated by Challenge 13 Eval CI (blocking broken releases), and instant one-step **`desk rollback`**.
+   - Built-in `/v1/metrics`, `/v1/feedback` (capturing labeled eval cases), and lightweight **`GET /admin`** HTML dashboard.
+
+### 2. Verified Load, Chaos, Isolation, Live Failover & Release Results
+- **50-Concurrent-Session Load Test (`test_ch15.py`):** Executed 50 simultaneous client sessions across `tenant_a` and `tenant_b` over live TCP Uvicorn (`ThreadPoolExecutor(max_workers=25)`) + SSE chat with **`error_rate = 0.0%`**, `p95 < 2000ms`, and exact per-tenant cost attribution.
+- **Live AI Gateway Failover (`gpt-6.2-sol` -> `claude-sonnet-5-5`):** Live simulated GPT outage transparently failed over to `claude-sonnet-5-5` (`200 OK`, `failover_used=True`, `error_rate=0.0%`), emitting `PROVIDER_FAILOVER_ACTIVE` alert and clean per-tenant cost records (`tenant_a: \$0.000185`, `tenant_b: \$0.000174`).
+- **Worker Crash Restart & Tenant Isolation Proofs:** Killed `worker_1` after Step 2 of a 4-step job -> `worker_2` resumed cleanly to Step 4; Tenant A could retrieve **0** of Tenant B's customer memories, private docs, or jobs (`404`).
+- **Eval-Gated Deploy & Rollback:** `ReleaseManager.deploy("v1.1.0-bad", prompt_variant="bad")` was **blocked** by the Eval CI gate (keeping `v1.0.0` active); verified `v1.1.0-canary` deployed cleanly and reverted in one step (`rollback()` -> `v1.0.0`).
+
+---
+
 ## Engineering Gotchas & Solutions Log
 
-Here are the real engineering problems encountered and solved across Challenges 1 through 14:
+Here are the real engineering problems encountered and solved across Challenges 1 through 15:
 
 | Issue | Root Cause | Solution Implemented |
 | :--- | :--- | :--- |
@@ -540,6 +568,7 @@ Here are the real engineering problems encountered and solved across Challenges 
 | **Multi-Wave Serialization & `httpx.ASGITransport` Thread Constraints** | With 10 parallel workers (`5` pricing + `5` policy) and `concurrency=6`, wave splitting added an extra ~3s wait matching single-agent latency; also `httpx.ASGITransport` only supports async clients (`AsyncClient`), not sync `httpx.Client`. | Used `concurrency=10` (2.52x speedup across 500 orders) cleanly aligned to worker wave size, and wrapped `ASGITransport` in `asyncio.run(httpx.AsyncClient(...))` while keeping sync `httpx.Client` for live HTTP servers. |
 | **ChromaDB Drop/Recreate Race & Substring Judge False Collisions** | Running two `EvalSuiteRunner` processes concurrently raced on `chroma_db_v2` collection drop/ingest; also naive `"approved" not in text` tripped on JSON field `"approved_amount": 0.0`. | Serialized ChromaDB eval runs with a single cached `HybridSearchEngine` per runner, routed SKU policy questions through `check_stock`, and tightened judge rubric matching (`"approved full"`). |
 | **Redacted `[REDACTED_SECRET]` Token Re-Triggering PII Scanner** | Replacing `api_key=sk-...` with `api_key=[REDACTED_SECRET]` left `api_key=...` in the trace, causing `contains_pii_or_secret` to treat the placeholder itself as an unredacted secret! | Added negative lookahead `(?!\[REDACTED_)` to the credential redaction regex so already-scrubbed placeholders pass trace PII audits cleanly. |
+| **`ClaudeClient.generate` Input Type Mismatch During Live Failover** | Live `GPT -> Claude` gateway failover raised HTTP 400 (`messages.0.content.0.type: Field required`) when `ClaudeClient.generate()` received a `List[ChatMessage]` instead of a raw string. | Updated `ClaudeClient.generate()` and `GPTClient.generate()` to detect `isinstance(prompt, list)` and delegate seamlessly to `chat()`, verifying live multi-provider failover end-to-end. |
 
 ---
 
@@ -718,7 +747,20 @@ python -m challenges.ch14_security.desk live-probe
 python -m challenges.ch14_security.desk nightly-stretch
 
 # -------------------------------------------------------------
-# Test Suite (All 137 Tests, $0 cost, offline)
+# Challenge 15: Capstone — Desk in Production
+# -------------------------------------------------------------
+# 1. Start stateless API service (SSE + jobs + webhooks + /admin UI) & background worker
+python -m challenges.ch15_production.desk serve --host 127.0.0.1 --port 8080
+
+# 2. One-command eval-gated deploy (blocks --variant bad) & instant 1-step rollback
+python -m challenges.ch15_production.desk deploy --version v1.1.0 --variant standard --canary-pct 25 --shadow
+python -m challenges.ch15_production.desk rollback
+
+# 3. Print live production observability dashboard & per-tenant cost report
+python -m challenges.ch15_production.desk metrics
+
+# -------------------------------------------------------------
+# Test Suite (All 142 Tests, $0 cost, offline)
 # -------------------------------------------------------------
 python -m pytest tests/ -v
 ```

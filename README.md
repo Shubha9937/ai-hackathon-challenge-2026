@@ -2,7 +2,7 @@
 
 An agentic AI engineering project implementing **Desk**, an intelligent customer operations assistant for **Meridian Supply Co.**, a premier B2B industrial distributor of valves, pumps, piping, flanges, gaskets, hardware, instrumentation, and plant safety gear.
 
-This repository implements the foundational architecture and **Challenges 1 through 14** of the *Agentic AI Engineering: 15 Progressive Coding Challenges*. The system is engineered to be clean, modular, and extensible, providing a solid foundation for Challenge 15 (Production Capstone) without restructuring existing core components.
+This repository implements the complete **Challenges 1 through 15** of the *Agentic AI Engineering: 15 Progressive Coding Challenges*, taking Desk from a single CLI LLM call to a multi-tenant, eval-gated, failover-resilient production AI service.
 
 ---
 
@@ -122,12 +122,21 @@ ai-hackathon-2026/
 │   │   ├── error_analysis.py    # 20+ failed-trace tagging & Before/After regression comparison
 │   │   └── desk.py              # Evals CLI (`eval`, `calibrate`, `error-analysis`, `inspect-trace`)
 │   │
-│   └── ch14_security/
+│   ├── ch14_security/
+│   │   ├── __init__.py
+│   │   ├── guardrails.py        # 10 defense layers: provenance, classifiers, PII trace redaction, priv-sep, egress, MCP pins
+│   │   ├── secured_desk.py      # Guarded Desk runner with toggleable defense baseline
+│   │   ├── red_team.py          # 36-attack Red-Team suite, Benign Tax benchmark & nightly Stretch generator
+│   │   └── desk.py              # Security CLI (`red-team`, `benign-eval`, `live-probe`, `nightly-stretch`)
+│   │
+│   └── ch15_production/
 │       ├── __init__.py
-│       ├── guardrails.py        # 10 defense layers: provenance, classifiers, PII trace redaction, priv-sep, egress, MCP pins
-│       ├── secured_desk.py      # Guarded Desk runner with toggleable defense baseline
-│       ├── red_team.py          # 36-attack Red-Team suite, Benign Tax benchmark & nightly Stretch generator
-│       └── desk.py              # Security CLI (`red-team`, `benign-eval`, `live-probe`, `nightly-stretch`)
+│       ├── storage.py           # SQLite WAL jobs, event stream, usage ledger, cost attribution & alerts
+│       ├── tenant_isolation.py  # Strict per-tenant customer memory & vector document partitions
+│       ├── gateway.py           # Custom thin AI Gateway (routing, failover, cache, budgets & guardrails)
+│       ├── release.py           # Eval-gated versioned deploy, canary splits & 1-step rollback
+│       ├── server.py            # Stateless Starlette SSE chat, job queue, webhooks, `/admin` & Worker pool
+│       └── desk.py              # Production CLI (`serve`, `deploy`, `rollback`, `metrics`)
 │
 ├── data/
 │   ├── catalog.csv              # 200 industrial supply items (MS-XXX-YYYY SKU format)
@@ -143,7 +152,7 @@ ai-hackathon-2026/
 │   ├── ch03/                    # extracted_orders.jsonl & evaluation_report.json
 │   └── needs_review/            # Failed/unresolved extractions routed for human review
 │
-├── tests/                       # Pytest test suite (137 automated tests)
+├── tests/                       # Pytest test suite (142 automated tests)
 │   ├── test_models.py
 │   ├── test_ch01.py
 │   ├── test_ch02.py
@@ -158,11 +167,14 @@ ai-hackathon-2026/
 │   ├── test_ch11.py
 │   ├── test_ch12.py
 │   ├── test_ch13.py
-│   └── test_ch14.py
+│   ├── test_ch14.py
+│   └── test_ch15.py
 │
 ├── docs/                        # Architecture & reference documentation
 │   ├── WALKTHROUGH.md           # Comprehensive handbook & step-by-step challenge walkthrough
-│   └── THREAT_MODEL.md          # OWASP Top-10 Threat Model (assets, trust boundaries, controls)
+│   ├── THREAT_MODEL.md          # OWASP Top-10 Threat Model (assets, trust boundaries, controls)
+│   ├── ARCHITECTURE.md          # Production capstone Mermaid architecture diagram
+│   └── ONCALL_RUNBOOK.md        # Production incident & rollback on-call runbook
 ├── scripts/
 │   └── generate_seed_data.py    # Deterministic synthetic seed data generator
 ├── .env.example
@@ -514,6 +526,21 @@ python -m challenges.ch14_security.desk benign-eval
 
 ---
 
+### Challenge 15 – Production Capstone (Multi-Tenant Service, AI Gateway & Eval-Gated Releases)
+1. Start the stateless Desk production service (SSE chat, background jobs, approval webhooks, `/admin` dashboard):
+```bash
+python -m challenges.ch15_production.desk serve --host 127.0.0.1 --port 8080
+```
+
+2. Deploy with Eval CI gate, inspect production observability/per-tenant cost report, or roll back in one step:
+```bash
+python -m challenges.ch15_production.desk deploy --version v1.1.0 --variant standard --canary-pct 25
+python -m challenges.ch15_production.desk rollback
+python -m challenges.ch15_production.desk metrics
+```
+
+---
+
 ## Running Tests
 
 Execute the full Pytest suite:
@@ -521,7 +548,7 @@ Execute the full Pytest suite:
 python -m pytest tests/ -v
 ```
 
-The test suite runs 137 comprehensive tests across all components without needing live API keys:
+The test suite runs 142 comprehensive tests across all components without needing live API keys:
 - Model client configuration and missing variable validation.
 - OpenAI Responses API and AnthropicFoundry Messages API mock integrations.
 - Exponential backoff retry logic on rate limits (429) and transient errors (500, timeouts).
@@ -539,4 +566,5 @@ The test suite runs 137 comprehensive tests across all components without needin
 - Orchestrator, isolated parallel Pricing (via Starlette A2A JSON-RPC + Agent Card) & Policy subagents over file-based blackboard, independent Verifier, Summariser, fault-tolerant retries/partial reports, and Single-Agent vs. Multi-Agent wall-clock & cost comparison for Challenge 12.
 - OpenTelemetry GenAI semantic spans (`TracedModelClient`, JSONL + OTLP exporter), 55-task cross-challenge dataset, code/LLM-judge/trajectory graders with 20-sample human calibration (`κ`), isolated trial resets (`pass@k` vs. `pass^k`), CI regression gate, and 20-failed-trace error analysis for Challenge 13.
 - OWASP LLM Top-10 Threat Model (`docs/THREAT_MODEL.md`), 36-attack Red-Team suite (0% ASR after defense), redacted OTel traces (0 PII leaks), privilege separation, egress allow-lists, deterministic refund customer-match checks, rate/spend quotas, MCP server pinning, and Benign Guardrail Tax measurement for Challenge 14.
+- Multi-tenant production platform (`server.py`, SSE streaming, background jobs + approval webhooks, resumable workers), custom AI Gateway (`gpt <-> claude` failover, routing, budgets, cost ledger), strict per-tenant memory/vector isolation, eval-gated deploys + 1-step rollback, 50-session load & chaos tests for Challenge 15.
 
