@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import sqlite3
 from unittest.mock import AsyncMock, MagicMock
-import httpx2
+import httpx
 import pytest
 from starlette.testclient import TestClient
 
@@ -429,7 +429,7 @@ def test_live_tcp_streamable_http_client_to_server():
         ready = False
         for _ in range(30):
             try:
-                r = httpx2.post(url, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, timeout=1.0)
+                r = httpx.post(url, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, timeout=1.0)
                 assert r.status_code == 401
                 ready = True
                 break

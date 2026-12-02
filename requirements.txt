@@ -5,12 +5,20 @@ anthropic>=0.34.0
 # Configuration & Validation
 python-dotenv>=1.0.0
 pydantic>=2.0.0
+httpx>=0.27.0
 
 # Vector Store & RAG (Challenge 4+)
 chromadb>=1.0.0
 
-# MCP (Challenge 8+)
+# MCP & Web / Production Service (Challenge 8, 12, 15)
 mcp>=2.3.0
+starlette>=0.40.0
+uvicorn>=0.30.0
+sse-starlette>=2.0.0
+
+# Observability & Tracing (Challenge 13+)
+opentelemetry-api>=1.25.0
+opentelemetry-sdk>=1.25.0
 
 # Testing
 pytest>=8.0.0
