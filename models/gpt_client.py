@@ -6,7 +6,6 @@ import time
 from typing import Any, Callable, Iterator, List, Optional, Type
 import openai
 from openai.types.responses.response_text_delta_event import ResponseTextDeltaEvent
-from openai.types.responses.response_completed_event import ResponseCompletedEvent
 from pydantic import BaseModel
 
 from config.settings import Settings, get_settings

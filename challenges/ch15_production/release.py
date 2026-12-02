@@ -4,7 +4,6 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
 from pathlib import Path
-import random
 from typing import Any, Dict, List, Optional
 
 from challenges.ch13_evals.runner import EvalSuiteConfig, EvalSuiteRunner, PromptVariant

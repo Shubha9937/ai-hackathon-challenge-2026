@@ -7,7 +7,7 @@ Provides one unified gateway in front of multiple model providers (`gpt`, `claud
 - Response/Prefix caching & central PII-redacted OTel logging + cost attribution ledger
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import hashlib
 import time
 from typing import Any, Dict, Iterator, List, Optional, Tuple
@@ -28,7 +28,6 @@ from models.base_client import (
     ChatMessage,
     ModelClientError,
     ModelResponse,
-    TokenUsage,
 )
 
 

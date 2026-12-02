@@ -9,7 +9,7 @@ import time
 import httpx
 import uvicorn
 
-from challenges.ch15_production.gateway import GatewayRequest, MeridianAIGateway
+from challenges.ch15_production.gateway import MeridianAIGateway
 from challenges.ch15_production.release import ReleaseManager
 from challenges.ch15_production.server import BackgroundJobWorker, create_production_app
 from challenges.ch15_production.storage import ProductionStore
