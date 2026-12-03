@@ -12,6 +12,7 @@ chromadb>=1.0.0
 
 # MCP & Web / Production Service (Challenge 8, 12, 15)
 mcp>=2.3.0
+anyio>=4.0.0
 starlette>=0.40.0
 uvicorn>=0.30.0
 sse-starlette>=2.0.0

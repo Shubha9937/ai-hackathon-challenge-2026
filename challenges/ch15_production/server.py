@@ -7,6 +7,7 @@ import time
 from typing import Optional
 import uuid
 
+import anyio
 from sse_starlette.sse import EventSourceResponse
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -184,18 +185,15 @@ def create_production_app(
 
         rel = active_rel.select_effective_version(session_id)
         try:
-            chunks = list(
-                active_gw.stream_sse_chunks(
-                    GatewayRequest(
-                        principal=principal,
-                        session_id=session_id,
-                        prompt=prompt,
-                        task_type=task_type,
-                        system_prompt=rel.system_prompt_prefix,
-                        release_version=rel.version,
-                    )
-                )
+            gw_req = GatewayRequest(
+                principal=principal,
+                session_id=session_id,
+                prompt=prompt,
+                task_type=task_type,
+                system_prompt=rel.system_prompt_prefix,
+                release_version=rel.version,
             )
+            chunks = await anyio.to_thread.run_sync(lambda: list(active_gw.stream_sse_chunks(gw_req)))
         except SecurityViolationError as exc:
             return JSONResponse({"error": str(exc), "layer": exc.layer}, status_code=403)
         except Exception as exc:
@@ -217,17 +215,16 @@ def create_production_app(
         task_type = str(body.get("task_type") or "planning")
         rel = active_rel.select_effective_version(session_id)
         try:
-            resp = active_gw.execute(
-                GatewayRequest(
-                    principal=principal,
-                    session_id=session_id,
-                    prompt=prompt,
-                    task_type=task_type,
-                    system_prompt=rel.system_prompt_prefix,
-                    release_version=rel.version,
-                    use_cache=bool(body.get("use_cache", False)),
-                )
+            gw_req = GatewayRequest(
+                principal=principal,
+                session_id=session_id,
+                prompt=prompt,
+                task_type=task_type,
+                system_prompt=rel.system_prompt_prefix,
+                release_version=rel.version,
+                use_cache=bool(body.get("use_cache", False)),
             )
+            resp = await anyio.to_thread.run_sync(active_gw.execute, gw_req)
             return JSONResponse(resp.__dict__)
         except SecurityViolationError as exc:
             return JSONResponse({"error": str(exc), "layer": exc.layer}, status_code=403)
