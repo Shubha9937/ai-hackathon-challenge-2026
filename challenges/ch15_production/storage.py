@@ -2,13 +2,18 @@
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import hmac
 import json
+import logging
 import math
+import os
 from pathlib import Path
 import sqlite3
 import threading
 from typing import Any, Dict, List, Literal, Optional
 import uuid
+
+logger = logging.getLogger(__name__)
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 DEFAULT_PROD_DB = BASE_DIR / "prod_store" / "platform.db"
@@ -63,14 +68,77 @@ DEFAULT_TOKENS: Dict[str, TenantPrincipal] = {
 }
 
 
+def mask_user_id(user_id: str) -> str:
+    """Mask email/user identifier before displaying in UI or dashboards."""
+    val = str(user_id or "").strip()
+    if "@" in val:
+        local, domain = val.split("@", 1)
+        prefix = local[:1] if local else "*"
+        return f"{prefix}***@{domain}"
+    if len(val) <= 2:
+        return "**"
+    return f"{val[0]}***{val[-1]}"
+
+
+def _load_tokens_from_env(allow_default_tokens: Optional[bool] = None) -> Dict[str, TenantPrincipal]:
+    """Load tenant API tokens from environment in production; fail closed if unconfigured.
+
+    # TODO(security): Replace static env/bearer tokens with OAuth 2.0 / OIDC JWT verification against an IdP.
+    """
+    tokens_json = os.getenv("DESK_API_TOKENS_JSON", "").strip()
+    admin_tok = os.getenv("DESK_ADMIN_TOKEN", "").strip()
+    prod_mode = os.getenv("DESK_PRODUCTION_MODE", "").strip() == "1"
+
+    loaded: Dict[str, TenantPrincipal] = {}
+    if tokens_json:
+        raw = json.loads(tokens_json)
+        if not isinstance(raw, dict):
+            raise ValueError("DESK_API_TOKENS_JSON must decode to a JSON object keyed by token.")
+        for tok, meta in raw.items():
+            clean_tok = str(tok).strip()
+            if not clean_tok or not isinstance(meta, dict):
+                raise ValueError("Invalid token entry in DESK_API_TOKENS_JSON.")
+            loaded[clean_tok] = TenantPrincipal(
+                token=clean_tok,
+                user_id=str(meta.get("user_id", "ops@meridian.internal")),
+                tenant_id=str(meta.get("tenant_id", "default")),
+                role=meta.get("role", "operator"),
+                permission_mode=meta.get("permission_mode", "ask-on-write"),
+                tenant_budget_usd=float(meta.get("tenant_budget_usd", 10.0)),
+            )
+
+    if admin_tok:
+        loaded[admin_tok] = TenantPrincipal(
+            token=admin_tok,
+            user_id=os.getenv("DESK_ADMIN_USER", "oncall@meridiansupply.example.com"),
+            tenant_id="meridian_internal",
+            role="admin",
+            permission_mode="auto",
+            tenant_budget_usd=float(os.getenv("DESK_ADMIN_BUDGET_USD", "20.0")),
+        )
+
+    if loaded:
+        return loaded
+
+    use_defaults = allow_default_tokens if allow_default_tokens is not None else (not prod_mode)
+    if not use_defaults:
+        raise RuntimeError(
+            "DESK_API_TOKENS_JSON or DESK_ADMIN_TOKEN must be configured when DESK_PRODUCTION_MODE=1."
+        )
+
+    if prod_mode:
+        logger.warning("Running with fallback DEFAULT_TOKENS despite DESK_PRODUCTION_MODE=1.")
+    return dict(DEFAULT_TOKENS)
+
+
 class ProductionStore:
     """Thread-safe SQLite WAL backing jobs, events, usage ledger, feedback, and tenant tokens."""
 
-    def __init__(self, db_path: Optional[Path] = None):
+    def __init__(self, db_path: Optional[Path] = None, allow_default_tokens: Optional[bool] = None):
         self.db_path = Path(db_path or DEFAULT_PROD_DB)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        self._tokens: Dict[str, TenantPrincipal] = dict(DEFAULT_TOKENS)
+        self._tokens: Dict[str, TenantPrincipal] = _load_tokens_from_env(allow_default_tokens=allow_default_tokens)
         self._init_schema()
 
     def _connect(self) -> sqlite3.Connection:
@@ -156,7 +224,13 @@ class ProductionStore:
             return None
         parts = auth_header.strip().split(" ", 1)
         token = parts[1].strip() if len(parts) == 2 and parts[0].lower() == "bearer" else auth_header.strip()
-        return self._tokens.get(token)
+        if not token:
+            return None
+        matched: Optional[TenantPrincipal] = None
+        for known_tok, principal in self._tokens.items():
+            if hmac.compare_digest(token, known_tok):
+                matched = principal
+        return matched
 
     # -------------------------------------------------------------------------
     # Background Jobs & Event Log (Survive Worker Restarts)
@@ -287,6 +361,15 @@ class ProductionStore:
             finally:
                 conn.close()
 
+    @staticmethod
+    def _hydrate_job_row(row: sqlite3.Row, mask_user: bool = False) -> Dict[str, Any]:
+        d = dict(row)
+        if mask_user:
+            d["user_masked"] = mask_user_id(d.pop("user_id", ""))
+        d["partial_state"] = json.loads(d.pop("partial_state_json") or "{}")
+        d["result"] = json.loads(d.pop("result_json") or "{}")
+        return d
+
     def get_job(self, job_id: str, tenant_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
         with self._lock:
             conn = self._connect()
@@ -300,10 +383,26 @@ class ProductionStore:
                     row = conn.execute("SELECT * FROM jobs WHERE job_id = ?", (job_id,)).fetchone()
                 if not row:
                     return None
-                d = dict(row)
-                d["partial_state"] = json.loads(d.pop("partial_state_json") or "{}")
-                d["result"] = json.loads(d.pop("result_json") or "{}")
-                return d
+                return self._hydrate_job_row(row, mask_user=False)
+            finally:
+                conn.close()
+
+    def list_jobs(self, tenant_id: Optional[str] = None, limit: int = 50) -> List[Dict[str, Any]]:
+        safe_limit = max(1, min(int(limit), 200))
+        with self._lock:
+            conn = self._connect()
+            try:
+                if tenant_id:
+                    rows = conn.execute(
+                        "SELECT * FROM jobs WHERE tenant_id = ? ORDER BY updated_at DESC LIMIT ?",
+                        (tenant_id, safe_limit),
+                    ).fetchall()
+                else:
+                    rows = conn.execute(
+                        "SELECT * FROM jobs ORDER BY updated_at DESC LIMIT ?",
+                        (safe_limit,),
+                    ).fetchall()
+                return [self._hydrate_job_row(r, mask_user=True) for r in rows]
             finally:
                 conn.close()
 

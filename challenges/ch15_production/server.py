@@ -1,24 +1,48 @@
 """Stateless Multi-Tenant API Service (SSE + Background Jobs + Webhooks + Admin UI) & Resumable Worker (Challenge 15)."""
 
+import hmac
 import json
+import os
 from pathlib import Path
+import secrets
 import threading
 import time
-from typing import Optional
+from typing import Any, Dict, List, Optional
 import uuid
 
 import anyio
 from sse_starlette.sse import EventSourceResponse
 from starlette.applications import Starlette
+from starlette.middleware import Middleware
+from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse
 from starlette.routing import Route
 
-from challenges.ch14_security.guardrails import SecurityViolationError
+from challenges.ch14_security.guardrails import SecurityViolationError, redact_pii_and_secrets
+from challenges.ch15_production.admin_ui import render_admin_html
 from challenges.ch15_production.gateway import GatewayRequest, MeridianAIGateway
 from challenges.ch15_production.release import ReleaseManager
-from challenges.ch15_production.storage import ProductionStore, TenantPrincipal
+from challenges.ch15_production.storage import ProductionStore, TenantPrincipal, mask_user_id
 from challenges.ch15_production.tenant_isolation import TenantIsolatedStores
+
+SESSION_TTL_SECONDS = 3600
+ALLOWED_HTTP_METHODS = frozenset({"GET", "POST", "HEAD", "OPTIONS"})
+
+
+class _SecurityHeadersMiddleware(BaseHTTPMiddleware):
+    """Enforce method allow-list and defensive HTTP security headers across all responses."""
+
+    async def dispatch(self, request: Request, call_next):
+        if request.method.upper() not in ALLOWED_HTTP_METHODS:
+            return JSONResponse({"error": "Method not allowed"}, status_code=405)
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault("Cache-Control", "no-store")
+        return response
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 DEFAULT_WORKDIRS_ROOT = BASE_DIR / "prod_store" / "workdirs"
@@ -165,8 +189,122 @@ def create_production_app(
     active_ts = tenant_stores or TenantIsolatedStores()
     active_rel = release_mgr or ReleaseManager()
 
+    # TODO(security): Move UI sessions to Redis for multi-replica horizontal scaling beyond 1 instance.
+    _ui_sessions: Dict[str, Dict[str, Any]] = {}
+    _sessions_lock = threading.Lock()
+
+    def _is_https(request: Request) -> bool:
+        proto = request.headers.get("x-forwarded-proto", "").lower().strip()
+        return request.url.scheme == "https" or proto == "https"
+
+    def _cookie_name(request: Request) -> str:
+        # TODO(security): Local HTTP testing cannot enforce __Host- / Secure cookies; Azure TLS sets X-Forwarded-Proto=https.
+        return "__Host-desk_session" if _is_https(request) else "desk_session"
+
+    def _get_session_entry(request: Request) -> Optional[Dict[str, Any]]:
+        sid = request.cookies.get("__Host-desk_session") or request.cookies.get("desk_session")
+        if not sid:
+            return None
+        with _sessions_lock:
+            entry = _ui_sessions.get(sid)
+            if not entry:
+                return None
+            if time.time() >= float(entry["expires_at"]):
+                _ui_sessions.pop(sid, None)
+                return None
+            return {"sid": sid, **entry}
+
     def _require_principal(request: Request) -> Optional[TenantPrincipal]:
-        return active_store.authenticate(request.headers.get("Authorization"))
+        auth_hdr = request.headers.get("Authorization")
+        if auth_hdr:
+            return active_store.authenticate(auth_hdr)
+        sess = _get_session_entry(request)
+        if not sess:
+            return None
+        if request.method.upper() not in {"GET", "HEAD", "OPTIONS"}:
+            csrf_hdr = request.headers.get("X-CSRF-Token", "")
+            if not csrf_hdr or not hmac.compare_digest(csrf_hdr, str(sess["csrf_token"])):
+                return None
+        return sess["principal"]
+
+    async def auth_login(request: Request) -> JSONResponse:
+        try:
+            body = await request.json()
+        except Exception:
+            return JSONResponse({"error": "Invalid JSON body"}, status_code=400)
+        raw_tok = str(body.get("token", "")).strip()
+        principal = active_store.authenticate(raw_tok)
+        if not principal:
+            return JSONResponse({"error": "Invalid credentials"}, status_code=401)
+
+        sid = secrets.token_urlsafe(32)
+        csrf_tok = secrets.token_urlsafe(32)
+        with _sessions_lock:
+            _ui_sessions[sid] = {
+                "principal": principal,
+                "csrf_token": csrf_tok,
+                "expires_at": time.time() + SESSION_TTL_SECONDS,
+            }
+
+        resp = JSONResponse(
+            {
+                "authenticated": True,
+                "tenant_id": principal.tenant_id,
+                "role": principal.role,
+                "user_masked": mask_user_id(principal.user_id),
+                "csrf_token": csrf_tok,
+            }
+        )
+        resp.set_cookie(
+            key=_cookie_name(request),
+            value=sid,
+            max_age=SESSION_TTL_SECONDS,
+            httponly=True,
+            secure=_is_https(request),
+            samesite="strict",
+            path="/",
+        )
+        return resp
+
+    async def auth_logout(request: Request) -> JSONResponse:
+        sess = _get_session_entry(request)
+        if not sess:
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        csrf_hdr = request.headers.get("X-CSRF-Token", "")
+        if not csrf_hdr or not hmac.compare_digest(csrf_hdr, str(sess["csrf_token"])):
+            return JSONResponse({"error": "Missing or invalid CSRF token"}, status_code=403)
+        with _sessions_lock:
+            _ui_sessions.pop(sess["sid"], None)
+        resp = JSONResponse({"logged_out": True})
+        resp.delete_cookie("__Host-desk_session", path="/")
+        resp.delete_cookie("desk_session", path="/")
+        return resp
+
+    async def auth_me(request: Request) -> JSONResponse:
+        sess = _get_session_entry(request)
+        if sess:
+            p = sess["principal"]
+            return JSONResponse(
+                {
+                    "authenticated": True,
+                    "tenant_id": p.tenant_id,
+                    "role": p.role,
+                    "user_masked": mask_user_id(p.user_id),
+                    "csrf_token": sess["csrf_token"],
+                }
+            )
+        p = active_store.authenticate(request.headers.get("Authorization"))
+        if not p:
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        return JSONResponse(
+            {
+                "authenticated": True,
+                "tenant_id": p.tenant_id,
+                "role": p.role,
+                "user_masked": mask_user_id(p.user_id),
+                "csrf_token": "",
+            }
+        )
 
     async def health(request: Request) -> JSONResponse:
         rel = active_rel.get_active_release()
@@ -319,6 +457,8 @@ def create_production_app(
         principal = _require_principal(request)
         if not principal:
             return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        if principal.permission_mode == "read-only":
+            return JSONResponse({"error": "Forbidden: read-only user cannot ingest documents"}, status_code=403)
         body = await request.json()
         res = active_ts.ingest_tenant_document(principal.tenant_id, body["doc_id"], body["text"], body.get("metadata"))
         return JSONResponse(res)
@@ -331,13 +471,55 @@ def create_production_app(
         hits = active_ts.query_tenant_documents(principal.tenant_id, q)
         return JSONResponse({"tenant_id": principal.tenant_id, "results": hits})
 
+    async def list_jobs_ep(request: Request) -> JSONResponse:
+        principal = _require_principal(request)
+        if not principal:
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        scope_tenant = None if principal.role == "admin" else principal.tenant_id
+        jobs = active_store.list_jobs(tenant_id=scope_tenant, limit=40)
+        return JSONResponse({"jobs": jobs})
+
     async def metrics_ep(request: Request) -> JSONResponse:
         principal = _require_principal(request)
         if not principal:
             return JSONResponse({"error": "Unauthorized"}, status_code=401)
         dash = active_store.build_observability_dashboard()
+        if principal.role != "admin":
+            dash["per_tenant_costs"] = [
+                row for row in dash["per_tenant_costs"] if row.get("tenant_id") == principal.tenant_id
+            ]
         dash["active_release"] = active_rel.get_active_release().version
         return JSONResponse(dash)
+
+    async def traces_ep(request: Request) -> JSONResponse:
+        principal = _require_principal(request)
+        if not principal:
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        traces_root = Path(active_gw.telemetry.traces_dir).resolve()
+        spans: List[Dict[str, Any]] = []
+        if traces_root.exists():
+            root_prefix = str(traces_root) + os.sep
+            files = sorted(traces_root.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
+            for fp in files[:3]:
+                resolved = fp.resolve()
+                if not str(resolved).startswith(root_prefix):
+                    continue
+                for line in reversed(resolved.read_text(encoding="utf-8").splitlines()[-100:]):
+                    if not line.strip():
+                        continue
+                    try:
+                        rec = json.loads(redact_pii_and_secrets(line))
+                    except Exception:
+                        continue
+                    attrs = rec.get("attributes", {})
+                    if principal.role != "admin" and attrs.get("desk.tenant_id") != principal.tenant_id:
+                        continue
+                    spans.append(rec)
+                    if len(spans) >= 25:
+                        break
+                if len(spans) >= 25:
+                    break
+        return JSONResponse({"spans": spans})
 
     async def feedback_ep(request: Request) -> JSONResponse:
         principal = _require_principal(request)
@@ -355,27 +537,25 @@ def create_production_app(
         return JSONResponse(fb)
 
     async def admin_ui(request: Request) -> HTMLResponse:
-        dash = active_store.build_observability_dashboard()
         rel = active_rel.get_active_release()
-        rows_html = "".join(
-            f"<tr><td>{t['tenant_id']}</td><td>{t['requests']}</td><td>${t['total_cost_usd']}</td><td>{t['failovers']}</td></tr>"
-            for t in dash["per_tenant_costs"]
+        nonce = secrets.token_urlsafe(16)
+        html_doc = render_admin_html(release_version=rel.version, nonce=nonce)
+        csp = (
+            f"default-src 'self'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; "
+            "object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
         )
-        html = (
-            "<html><head><title>Desk Admin</title></head><body>"
-            f"<h1>Meridian Desk Production Admin (Release {rel.version})</h1>"
-            f"<p>Requests: {dash['total_requests']} | Success: {dash['success_rate']:.1%} | "
-            f"p50: {dash['p50_latency_ms']}ms | p95: {dash['p95_latency_ms']}ms | Alerts: {dash['alerts']}</p>"
-            f"<table border='1'><tr><th>Tenant</th><th>Requests</th><th>Cost USD</th><th>Failovers</th></tr>{rows_html}</table>"
-            "</body></html>"
-        )
-        return HTMLResponse(html)
+        return HTMLResponse(html_doc, headers={"Content-Security-Policy": csp})
 
     routes = [
+        Route("/", admin_ui, methods=["GET"]),
         Route("/health", health, methods=["GET"]),
+        Route("/v1/auth/session", auth_login, methods=["POST"]),
+        Route("/v1/auth/logout", auth_logout, methods=["POST"]),
+        Route("/v1/auth/me", auth_me, methods=["GET"]),
         Route("/v1/chat", chat_sync, methods=["POST"]),
         Route("/v1/chat/stream", chat_stream, methods=["POST"]),
         Route("/v1/jobs", submit_job, methods=["POST"]),
+        Route("/v1/jobs", list_jobs_ep, methods=["GET"]),
         Route("/v1/jobs/{job_id}", get_job_status, methods=["GET"]),
         Route("/v1/jobs/{job_id}/events", get_job_events_endpoint, methods=["GET"]),
         Route("/v1/webhooks/approvals/{job_id}", approval_webhook, methods=["POST"]),
@@ -384,7 +564,8 @@ def create_production_app(
         Route("/v1/tenant/docs", ingest_doc_ep, methods=["POST"]),
         Route("/v1/tenant/docs/search", search_docs_ep, methods=["GET"]),
         Route("/v1/metrics", metrics_ep, methods=["GET"]),
+        Route("/v1/traces", traces_ep, methods=["GET"]),
         Route("/v1/feedback", feedback_ep, methods=["POST"]),
         Route("/admin", admin_ui, methods=["GET"]),
     ]
-    return Starlette(routes=routes)
+    return Starlette(routes=routes, middleware=[Middleware(_SecurityHeadersMiddleware)])

@@ -2,11 +2,15 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import json
+import os
+import re
 import socket
 import threading
 import time
 
 import httpx
+import pytest
 import uvicorn
 
 from challenges.ch15_production.gateway import MeridianAIGateway
@@ -278,3 +282,91 @@ def test_eval_gated_deploy_blocks_bad_release_and_one_step_rollback(tmp_path: Pa
     rb = mgr.rollback()
     assert rb["rolled_back"] is True
     assert mgr.get_active_release().version == "v1.0.0"
+
+
+def test_production_mode_env_tokens_fail_closed_and_load_custom_tokens(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("DESK_PRODUCTION_MODE", "1")
+    monkeypatch.delenv("DESK_API_TOKENS_JSON", raising=False)
+    monkeypatch.delenv("DESK_ADMIN_TOKEN", raising=False)
+
+    with pytest.raises(RuntimeError, match="DESK_API_TOKENS_JSON"):
+        ProductionStore(db_path=tmp_path / "fail_closed.db")
+
+    custom_tokens = {
+        "secret-prod-a-token": {
+            "user_id": "prod.alice@meridian.example",
+            "tenant_id": "tenant_prod_a",
+            "role": "operator",
+            "permission_mode": "ask-on-write",
+            "tenant_budget_usd": 25.0,
+        }
+    }
+    monkeypatch.setenv("DESK_API_TOKENS_JSON", json.dumps(custom_tokens))
+    store = ProductionStore(db_path=tmp_path / "prod_custom.db")
+    assert store.authenticate("Bearer tok-tenant-a-ops") is None
+    p = store.authenticate("Bearer secret-prod-a-token")
+    assert p is not None and p.tenant_id == "tenant_prod_a"
+
+
+def test_admin_ui_security_headers_cookie_session_and_csrf_enforcement(tmp_path: Path):
+    srv, th, url, store, _gw, _ts, _rel = _start_test_server(tmp_path)
+    try:
+        with httpx.Client(base_url=url, timeout=10.0) as c:
+            adm = c.get("/admin")
+            assert adm.status_code == 200
+            assert "Meridian Desk Production Admin" in adm.text
+            assert adm.headers.get("x-content-type-options") == "nosniff"
+            assert adm.headers.get("x-frame-options") == "DENY"
+            assert adm.headers.get("cache-control") == "no-store"
+            csp = adm.headers.get("content-security-policy", "")
+            assert "object-src 'none'" in csp
+            assert "'unsafe-inline'" not in csp
+            assert re.search(r"'nonce-[A-Za-z0-9_-]+'", csp)
+
+            # Verify safe DOM practices in UI script
+            assert "innerHTML" not in adm.text
+            assert "localStorage" not in adm.text
+            assert "sessionStorage" not in adm.text
+
+            # Unauthenticated API routes remain closed
+            assert c.get("/v1/jobs").status_code == 401
+            assert c.get("/v1/metrics").status_code == 401
+            assert c.get("/v1/traces").status_code == 401
+
+            # Cookie login sets HttpOnly cookie & returns masked identity + CSRF token
+            login = c.post("/v1/auth/session", json={"token": "tok-tenant-a-ops"})
+            assert login.status_code == 200
+            ldata = login.json()
+            assert ldata["tenant_id"] == "tenant_a"
+            assert ldata["user_masked"] == "a***@tenanta.example"
+            csrf_tok = ldata["csrf_token"]
+            assert csrf_tok
+            set_cookie = login.headers.get("set-cookie", "").lower()
+            assert "httponly" in set_cookie
+            assert "samesite=strict" in set_cookie
+
+            # State-changing POST with cookie but without X-CSRF-Token is rejected
+            no_csrf = c.post("/v1/jobs", json={"task": "Test without CSRF"})
+            assert no_csrf.status_code == 401
+
+            # Valid cookie + X-CSRF-Token succeeds and scopes /v1/metrics & /v1/jobs to tenant_a
+            ok_job = c.post(
+                "/v1/jobs",
+                headers={"X-CSRF-Token": csrf_tok},
+                json={"task": "UI job test"},
+            )
+            assert ok_job.status_code == 202
+            listed = c.get("/v1/jobs").json()["jobs"]
+            assert any(j["job_id"] == ok_job.json()["job_id"] for j in listed)
+
+            # Non-admin tenant sees only its own tenant_a slice in /v1/metrics
+            metrics = c.get("/v1/metrics").json()
+            assert all(r["tenant_id"] == "tenant_a" for r in metrics["per_tenant_costs"])
+
+            # Logout invalidates session cleanly
+            out = c.post("/v1/auth/logout", headers={"X-CSRF-Token": csrf_tok})
+            assert out.status_code == 200 and out.json()["logged_out"] is True
+            assert c.get("/v1/jobs").status_code == 401
+    finally:
+        srv.should_exit = True
+        th.join(timeout=3)
