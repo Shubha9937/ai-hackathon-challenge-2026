@@ -1,5 +1,7 @@
 """Stateless Multi-Tenant API Service (SSE + Background Jobs + Webhooks + Admin UI) & Resumable Worker (Challenge 15)."""
 
+from dataclasses import asdict
+from datetime import datetime, timezone
 import hashlib
 import hmac
 import json
@@ -24,7 +26,7 @@ from starlette.routing import Route
 from challenges.ch14_security.guardrails import SecurityViolationError, redact_pii_and_secrets
 from challenges.ch15_production.admin_ui import render_admin_html
 from challenges.ch15_production.gateway import GatewayRequest, MeridianAIGateway
-from challenges.ch15_production.release import ReleaseManager
+from challenges.ch15_production.release import ReleaseConfig, ReleaseManager
 from challenges.ch15_production.shared_state import SharedStateBackend
 from challenges.ch15_production.storage import ProductionStore, TenantPrincipal, _token_fingerprint, mask_user_id
 from challenges.ch15_production.tenant_isolation import TenantIsolatedStores
@@ -83,6 +85,7 @@ class BackgroundJobWorker:
         tenant_stores: TenantIsolatedStores,
         workdirs_root: Optional[Path] = None,
         step_delay_s: float = 0.01,
+        lease_seconds: float = 30.0,
     ):
         self.worker_id = worker_id
         self.store = store
@@ -99,6 +102,7 @@ class BackgroundJobWorker:
         self.workdirs_root = resolved_wd
         self.workdirs_root.mkdir(parents=True, exist_ok=True)
         self.step_delay_s = step_delay_s
+        self.lease_seconds = max(0.05, float(lease_seconds))
         self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
 
@@ -106,8 +110,8 @@ class BackgroundJobWorker:
         self,
         fail_after_step: Optional[int] = None,
     ) -> Optional[str]:
-        """Claim and advance one queued/interrupted job; returns processed job_id or None."""
-        job = self.store.claim_next_unfinished_job(self.worker_id)
+        """Atomically claim one queued or lease-expired job, renew lease per step, and avoid duplicate side effects."""
+        job = self.store.claim_next_unfinished_job(self.worker_id, lease_seconds=self.lease_seconds)
         if not job:
             return None
 
@@ -118,6 +122,7 @@ class BackgroundJobWorker:
         start_step = int(job["checkpoint_step"]) + 1
         partial_state = json.loads(job.get("partial_state_json") or "{}")
         steps_completed = list(partial_state.get("steps_completed", []))
+        existing_step_nums = {int(item["step"]) for item in steps_completed if isinstance(item, dict) and "step" in item}
 
         # Server-side UUID directory name (never trusts raw session_id as a path) + strict root check
         workdir_id = str(partial_state.get("workdir_id") or f"wd_{uuid.uuid4().hex}")
@@ -143,6 +148,10 @@ class BackgroundJobWorker:
                 if self._stop_event.is_set():
                     return job_id
 
+                # Heartbeat & lease fencing: abort immediately if another worker took over an expired lease
+                if not self.store.renew_job_lease(job_id, self.worker_id, lease_seconds=self.lease_seconds):
+                    return job_id
+
                 if self.step_delay_s > 0:
                     time.sleep(self.step_delay_s)
 
@@ -157,31 +166,52 @@ class BackgroundJobWorker:
                     )
                     return job_id
 
-                gw_resp = self.gateway.execute(
-                    GatewayRequest(
-                        principal=principal,
-                        session_id=session_id,
-                        prompt=f"Job {job_id} step {step}/{total_steps}: {job['task']}",
-                        task_type="classification" if step == 1 else "planning",
-                        job_id=job_id,
-                        use_cache=False,
+                # Idempotency fence for job steps with external or state side effects
+                effect_key = f"{job_id}:step:{step}"
+                existing_effect = self.store.get_step_side_effect(effect_key)
+                if existing_effect is not None:
+                    step_record = dict(existing_effect)
+                else:
+                    gw_resp = self.gateway.execute(
+                        GatewayRequest(
+                            principal=principal,
+                            session_id=session_id,
+                            prompt=f"Job {job_id} step {step}/{total_steps}: {job['task']}",
+                            task_type="classification" if step == 1 else "planning",
+                            job_id=job_id,
+                            use_cache=False,
+                        )
                     )
-                )
-                steps_completed.append(
-                    {
+                    step_record = {
                         "step": step,
                         "worker_id": self.worker_id,
                         "provider": gw_resp.provider,
                         "model": gw_resp.model,
                         "failover": gw_resp.failover_used,
                         "output_preview": gw_resp.content[:120],
+                        "effect_key": effect_key,
                     }
-                )
+                    self.store.record_idempotent_step_effect(
+                        idempotency_key=effect_key,
+                        job_id=job_id,
+                        tenant_id=tenant_id,
+                        step=step,
+                        effect_type="gateway_step",
+                        result=step_record,
+                    )
+                    # Record a single durable side-effect receipt in session workdir once per step
+                    receipt_file = sess_wd / f"step_{step}.receipt.json"
+                    if not receipt_file.exists():
+                        receipt_file.write_text(json.dumps(step_record, indent=2), encoding="utf-8")
+
+                if step not in existing_step_nums:
+                    steps_completed.append(step_record)
+                    existing_step_nums.add(step)
                 partial_state["steps_completed"] = steps_completed
                 self.store.update_job_progress(job_id, tenant_id, step, partial_state)
 
                 if fail_after_step is not None and step >= fail_after_step:
-                    # Simulate sudden worker crash leaving job in `running` state at checkpoint step!
+                    # Simulate sudden worker crash leaving job `running` until lease expires!
                     return job_id
 
             self.store.complete_job(
@@ -425,6 +455,36 @@ def create_production_app(
             }
         )
 
+    def _maybe_schedule_shadow(gw_req: GatewayRequest, active_resp: Any) -> None:
+        """Launch non-blocking read-only shadow comparison when shadow release is active."""
+        shadow_cfg = active_rel.get_shadow_release()
+        if not shadow_cfg or not shadow_cfg.shadow_enabled:
+            return
+        shadow_ver = str(shadow_cfg.version or "").strip()
+        if not shadow_ver:
+            return
+        rate = float(shadow_cfg.shadow_sample_rate or 0.0)
+        if rate <= 0.0:
+            return
+        if rate < 1.0:
+            unit = int(hashlib.sha256(gw_req.session_id.encode("utf-8")).hexdigest()[:8], 16) / 0xFFFFFFFF
+            if unit > rate:
+                return
+        shadow_sys = shadow_cfg.system_prompt_prefix
+
+        def _run_shadow() -> None:
+            try:
+                active_gw.execute_shadow(
+                    gw_req,
+                    active_response=active_resp,
+                    shadow_release=shadow_ver,
+                    shadow_system_prompt=str(shadow_sys) if shadow_sys else None,
+                )
+            except Exception:
+                pass
+
+        threading.Thread(target=_run_shadow, daemon=True).start()
+
     async def chat_stream(request: Request):
         principal = _require_principal(request)
         if not principal:
@@ -441,25 +501,46 @@ def create_production_app(
         if not prompt:
             return JSONResponse({"error": "prompt is required"}, status_code=400)
 
-        rel = active_rel.select_effective_version(session_id)
-        try:
-            gw_req = GatewayRequest(
-                principal=principal,
-                session_id=session_id,
-                prompt=prompt,
-                task_type=task_type,
-                system_prompt=rel.system_prompt_prefix,
-                release_version=rel.version,
+        # Fail fast before opening SSE stream on input injection or exhausted tenant budget
+        in_verdict = active_gw.input_guard.inspect(prompt)
+        if not in_verdict.allowed:
+            return JSONResponse(
+                {"error": f"Blocked unsafe input ({', '.join(in_verdict.flagged_reasons)}).", "layer": "GatewayInputGuardrail"},
+                status_code=403,
             )
-            chunks = await anyio.to_thread.run_sync(lambda: list(active_gw.stream_sse_chunks(gw_req)))
-        except SecurityViolationError as exc:
-            return JSONResponse({"error": str(exc), "layer": exc.layer}, status_code=403)
-        except Exception as exc:
-            return JSONResponse({"error": str(exc)}, status_code=503)
+        if active_store.get_tenant_spend(principal.tenant_id) >= principal.tenant_budget_usd:
+            return JSONResponse({"error": f"Tenant '{principal.tenant_id}' reached budget cap.", "layer": "TenantBudget"}, status_code=403)
+
+        rel = active_rel.select_effective_version(session_id)
+        gw_req = GatewayRequest(
+            principal=principal,
+            session_id=session_id,
+            prompt=prompt,
+            task_type=task_type,
+            system_prompt=rel.system_prompt_prefix,
+            release_version=rel.version,
+        )
 
         async def _gen():
-            for ch in chunks:
-                yield {"event": ch["event"], "data": json.dumps(ch["data"])}
+            send_stream, recv_stream = anyio.create_memory_object_stream(max_buffer_size=64)
+
+            def _produce_chunks() -> None:
+                try:
+                    for ch in active_gw.stream_sse_chunks(gw_req):
+                        anyio.from_thread.run(send_stream.send, ch)
+                except Exception as exc:
+                    anyio.from_thread.run(
+                        send_stream.send,
+                        {"event": "error", "data": {"error": str(exc), "code": "stream_error"}},
+                    )
+                finally:
+                    anyio.from_thread.run_sync(send_stream.close)
+
+            async with anyio.create_task_group() as tg:
+                tg.start_soon(anyio.to_thread.run_sync, _produce_chunks)
+                async with recv_stream:
+                    async for ch in recv_stream:
+                        yield {"event": ch["event"], "data": json.dumps(ch["data"])}
 
         return EventSourceResponse(_gen())
 
@@ -491,6 +572,7 @@ def create_production_app(
                 cache_scope=cache_scope,  # type: ignore[arg-type]
             )
             resp = await anyio.to_thread.run_sync(active_gw.execute, gw_req)
+            _maybe_schedule_shadow(gw_req, resp)
             return JSONResponse(resp.__dict__)
         except SecurityViolationError as exc:
             return JSONResponse({"error": str(exc), "layer": exc.layer}, status_code=403)
@@ -512,13 +594,18 @@ def create_production_app(
             total_steps = max(1, min(int(body.get("total_steps", 3)), 20))
         except (ValueError, TypeError) as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
+        idempotency_key = str(body.get("idempotency_key") or request.headers.get("Idempotency-Key") or "").strip()
         jid = active_store.submit_job(
             principal=principal,
             task=task,
             session_id=session_id,
             total_steps=total_steps,
+            idempotency_key=idempotency_key,
         )
-        return JSONResponse({"job_id": jid, "status": "queued", "tenant_id": principal.tenant_id}, status_code=202)
+        return JSONResponse(
+            {"job_id": jid, "status": "queued", "tenant_id": principal.tenant_id, "idempotency_key": idempotency_key},
+            status_code=202,
+        )
 
     async def get_job_status(request: Request) -> JSONResponse:
         principal, err = _authorize(request)
@@ -624,7 +711,56 @@ def create_production_app(
                 row for row in dash["per_tenant_costs"] if row.get("tenant_id") == principal.tenant_id
             ]
         dash["active_release"] = active_rel.get_active_release().version
+        sh_cfg = active_rel.get_shadow_release()
+        dash["shadow_release"] = asdict(sh_cfg) if sh_cfg is not None else None
         return JSONResponse(dash)
+
+    async def online_evals_ep(request: Request) -> JSONResponse:
+        principal, err = _authorize(request)
+        if err:
+            return err
+        summary = active_store.build_online_eval_summary()
+        return JSONResponse({"tenant_id": principal.tenant_id, **summary})
+
+    async def shadow_summary_ep(request: Request) -> JSONResponse:
+        _principal, err = _authorize(request)
+        if err:
+            return err
+        sh_cfg = active_rel.get_shadow_release()
+        return JSONResponse(
+            {
+                "shadow_config": asdict(sh_cfg) if sh_cfg is not None else None,
+                "comparison_report": active_store.build_shadow_comparison_report(),
+            }
+        )
+
+    async def shadow_config_ep(request: Request) -> JSONResponse:
+        _principal, err = _authorize(request, write_action=True, required_roles={"admin"})
+        if err:
+            return err
+        body, jerr = await _read_json_dict(request)
+        if jerr:
+            return jerr
+        enabled = bool(body.get("enabled", True))
+        if not enabled:
+            active_rel.set_shadow_release(None)
+            return JSONResponse({"shadow_enabled": False})
+        version = str(body.get("version") or "v1.1.0-shadow").strip()
+        try:
+            sample_rate = max(0.0, min(1.0, float(body.get("sample_rate", 0.2))))
+        except (ValueError, TypeError):
+            return JSONResponse({"error": "sample_rate must be a float between 0 and 1"}, status_code=400)
+        cfg = ReleaseConfig(
+            version=version,
+            prompt_variant="standard",
+            canary_pct=0,
+            shadow_enabled=True,
+            shadow_sample_rate=sample_rate,
+            system_prompt_prefix=str(body.get("system_prompt_prefix") or "You are Meridian Supply Co.'s Desk shadow evaluator."),
+            created_at=datetime.now(timezone.utc).isoformat(),
+        )
+        active_rel.set_shadow_release(cfg)
+        return JSONResponse(asdict(cfg))
 
     async def traces_ep(request: Request) -> JSONResponse:
         principal, err = _authorize(request)
@@ -748,6 +884,9 @@ def create_production_app(
         Route("/v1/tenant/docs", ingest_doc_ep, methods=["POST"]),
         Route("/v1/tenant/docs/search", search_docs_ep, methods=["GET"]),
         Route("/v1/metrics", metrics_ep, methods=["GET"]),
+        Route("/v1/evals/online", online_evals_ep, methods=["GET"]),
+        Route("/v1/releases/shadow", shadow_config_ep, methods=["POST"]),
+        Route("/v1/releases/shadow/summary", shadow_summary_ep, methods=["GET"]),
         Route("/v1/traces", traces_ep, methods=["GET"]),
         Route("/v1/feedback", feedback_ep, methods=["POST"]),
         Route("/v1/admin/tokens/revoke", revoke_token_ep, methods=["POST"]),

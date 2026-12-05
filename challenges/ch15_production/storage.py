@@ -425,7 +425,7 @@ class ProductionStore:
         serial_pk = "SERIAL PRIMARY KEY" if self.backend_name == "postgres" else "INTEGER PRIMARY KEY AUTOINCREMENT"
         double_t = "DOUBLE PRECISION" if self.backend_name == "postgres" else "REAL"
         stmts = [
-            """
+            f"""
             CREATE TABLE IF NOT EXISTS jobs (
                 job_id TEXT PRIMARY KEY,
                 tenant_id TEXT NOT NULL,
@@ -436,13 +436,28 @@ class ProductionStore:
                 task TEXT NOT NULL,
                 status TEXT NOT NULL,
                 worker_id TEXT DEFAULT '',
+                lease_owner TEXT DEFAULT '',
+                lease_expires_at {double_t},
+                heartbeat_at TEXT DEFAULT '',
+                idempotency_key TEXT DEFAULT '',
                 checkpoint_step INTEGER NOT NULL DEFAULT 0,
                 total_steps INTEGER NOT NULL DEFAULT 3,
-                partial_state_json TEXT NOT NULL DEFAULT '{}',
-                result_json TEXT NOT NULL DEFAULT '{}',
+                partial_state_json TEXT NOT NULL DEFAULT '{{}}',
+                result_json TEXT NOT NULL DEFAULT '{{}}',
                 error TEXT DEFAULT '',
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS job_side_effects (
+                idempotency_key TEXT PRIMARY KEY,
+                job_id TEXT NOT NULL,
+                tenant_id TEXT NOT NULL,
+                step INTEGER NOT NULL,
+                effect_type TEXT NOT NULL,
+                result_json TEXT NOT NULL,
+                ts TEXT NOT NULL
             )
             """,
             f"""
@@ -463,6 +478,8 @@ class ProductionStore:
                 session_id TEXT NOT NULL,
                 job_id TEXT DEFAULT '',
                 task_type TEXT NOT NULL,
+                route_tier TEXT DEFAULT '',
+                routing_reason TEXT DEFAULT '',
                 provider TEXT NOT NULL,
                 model TEXT NOT NULL,
                 input_tokens INTEGER NOT NULL DEFAULT 0,
@@ -474,6 +491,42 @@ class ProductionStore:
                 tool_errors INTEGER NOT NULL DEFAULT 0,
                 failover_used INTEGER NOT NULL DEFAULT 0,
                 release_version TEXT DEFAULT 'v1.0.0',
+                ts TEXT NOT NULL
+            )
+            """,
+            f"""
+            CREATE TABLE IF NOT EXISTS shadow_comparisons (
+                id {serial_pk},
+                request_id TEXT NOT NULL,
+                tenant_id TEXT NOT NULL,
+                active_version TEXT NOT NULL,
+                shadow_version TEXT NOT NULL,
+                active_model TEXT NOT NULL,
+                shadow_model TEXT NOT NULL,
+                active_latency_ms {double_t} NOT NULL DEFAULT 0.0,
+                shadow_latency_ms {double_t} NOT NULL DEFAULT 0.0,
+                active_cost_usd {double_t} NOT NULL DEFAULT 0.0,
+                shadow_cost_usd {double_t} NOT NULL DEFAULT 0.0,
+                active_success INTEGER NOT NULL DEFAULT 1,
+                shadow_success INTEGER NOT NULL DEFAULT 1,
+                shadow_eval_score {double_t} NOT NULL DEFAULT 0.0,
+                write_ops_blocked INTEGER NOT NULL DEFAULT 1,
+                error TEXT DEFAULT '',
+                ts TEXT NOT NULL
+            )
+            """,
+            f"""
+            CREATE TABLE IF NOT EXISTS online_evals (
+                id {serial_pk},
+                request_id TEXT NOT NULL,
+                tenant_id TEXT NOT NULL,
+                task_type TEXT NOT NULL,
+                provider TEXT NOT NULL,
+                model TEXT NOT NULL,
+                latency_ms {double_t} NOT NULL DEFAULT 0.0,
+                passed INTEGER NOT NULL DEFAULT 1,
+                score {double_t} NOT NULL DEFAULT 1.0,
+                reasons_json TEXT NOT NULL DEFAULT '[]',
                 ts TEXT NOT NULL
             )
             """,
@@ -558,6 +611,19 @@ class ProductionStore:
                             False,
                             "ALTER TABLE jobs ADD COLUMN permission_mode TEXT NOT NULL DEFAULT 'ask-on-write'",
                         )
+                    if "lease_owner" not in cols:
+                        self._exec(conn, False, "ALTER TABLE jobs ADD COLUMN lease_owner TEXT DEFAULT ''")
+                    if "lease_expires_at" not in cols:
+                        self._exec(conn, False, "ALTER TABLE jobs ADD COLUMN lease_expires_at REAL")
+                    if "heartbeat_at" not in cols:
+                        self._exec(conn, False, "ALTER TABLE jobs ADD COLUMN heartbeat_at TEXT DEFAULT ''")
+                    if "idempotency_key" not in cols:
+                        self._exec(conn, False, "ALTER TABLE jobs ADD COLUMN idempotency_key TEXT DEFAULT ''")
+                    u_cols = {r["name"] for r in self._exec(conn, False, "PRAGMA table_info(usage_ledger)", fetchall=True)}
+                    if "route_tier" not in u_cols:
+                        self._exec(conn, False, "ALTER TABLE usage_ledger ADD COLUMN route_tier TEXT DEFAULT ''")
+                    if "routing_reason" not in u_cols:
+                        self._exec(conn, False, "ALTER TABLE usage_ledger ADD COLUMN routing_reason TEXT DEFAULT ''")
                 conn.commit()
             finally:
                 self._release(conn, is_pg)
@@ -923,19 +989,32 @@ class ProductionStore:
         session_id: Optional[str] = None,
         total_steps: int = 3,
         job_id: Optional[str] = None,
+        idempotency_key: str = "",
     ) -> str:
-        jid = job_id or f"job_{uuid.uuid4().hex[:10]}"
         sid = session_id or f"sess_{uuid.uuid4().hex[:8]}"
+        idem = str(idempotency_key or "").strip()
         now = datetime.now(timezone.utc).isoformat()
         with self._lock:
             conn, is_pg = self._acquire()
             try:
+                if idem:
+                    existing = self._exec(
+                        conn,
+                        is_pg,
+                        "SELECT job_id FROM jobs WHERE tenant_id = ? AND idempotency_key = ? AND status != 'failed' LIMIT 1",
+                        (principal.tenant_id, idem),
+                        fetchone=True,
+                    )
+                    if existing:
+                        return str(existing["job_id"])
+
+                jid = job_id or f"job_{uuid.uuid4().hex[:10]}"
                 self._exec(
                     conn,
                     is_pg,
                     """
-                    INSERT INTO jobs (job_id, tenant_id, user_id, role, permission_mode, session_id, task, status, total_steps, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?)
+                    INSERT INTO jobs (job_id, tenant_id, user_id, role, permission_mode, session_id, task, status, idempotency_key, total_steps, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?)
                     """,
                     (
                         jid,
@@ -945,6 +1024,7 @@ class ProductionStore:
                         principal.permission_mode,
                         sid,
                         task,
+                        idem,
                         total_steps,
                         now,
                         now,
@@ -954,33 +1034,140 @@ class ProductionStore:
                     conn,
                     is_pg,
                     "INSERT INTO job_events (job_id, tenant_id, event_type, payload_json, ts) VALUES (?, ?, 'job_queued', ?, ?)",
-                    (jid, principal.tenant_id, json.dumps({"task": task, "total_steps": total_steps}), now),
+                    (jid, principal.tenant_id, json.dumps({"task": task, "total_steps": total_steps, "idempotency_key": idem}), now),
                 )
                 conn.commit()
             finally:
                 self._release(conn, is_pg)
         return jid
 
-    def claim_next_unfinished_job(self, worker_id: str) -> Optional[Dict[str, Any]]:
-        """Atomically claim queued OR orphaned `running` jobs across replicas."""
+    def claim_next_unfinished_job(
+        self,
+        worker_id: str,
+        lease_seconds: float = 30.0,
+    ) -> Optional[Dict[str, Any]]:
+        """Atomically claim queued OR lease-expired running jobs using PostgreSQL FOR UPDATE SKIP LOCKED."""
+        now_dt = datetime.now(timezone.utc)
+        now_iso = now_dt.isoformat()
+        now_ts = now_dt.timestamp()
+        lease_exp = now_ts + max(0.05, float(lease_seconds))
+        with self._lock:
+            conn, is_pg = self._acquire()
+            try:
+                select_sql = (
+                    "SELECT * FROM jobs "
+                    "WHERE status = 'queued' "
+                    "OR (status = 'running' AND (lease_expires_at IS NULL OR lease_expires_at <= ?)) "
+                    "ORDER BY created_at ASC LIMIT 1"
+                )
+                if is_pg:
+                    select_sql += " FOR UPDATE SKIP LOCKED"
+                row = self._exec(conn, is_pg, select_sql, (now_ts,), fetchone=True)
+                if not row:
+                    return None
+                reclaimed = str(row["status"]) == "running"
+                cur = self._exec(
+                    conn,
+                    is_pg,
+                    "UPDATE jobs SET status = 'running', worker_id = ?, lease_owner = ?, lease_expires_at = ?, "
+                    "heartbeat_at = ?, updated_at = ? "
+                    "WHERE job_id = ? AND (status = 'queued' OR lease_expires_at IS NULL OR lease_expires_at <= ?)",
+                    (worker_id, worker_id, lease_exp, now_iso, now_iso, row["job_id"], now_ts),
+                )
+                if hasattr(cur, "rowcount") and cur.rowcount == 0:
+                    conn.rollback()
+                    return None
+                ev_type = "job_lease_reclaimed" if reclaimed else "job_lease_claimed"
+                self._exec(
+                    conn,
+                    is_pg,
+                    "INSERT INTO job_events (job_id, tenant_id, event_type, payload_json, ts) VALUES (?, ?, ?, ?, ?)",
+                    (
+                        row["job_id"],
+                        row["tenant_id"],
+                        ev_type,
+                        json.dumps({"worker_id": worker_id, "lease_expires_at": lease_exp, "reclaimed": reclaimed}),
+                        now_iso,
+                    ),
+                )
+                conn.commit()
+                claimed = dict(row)
+                claimed["status"] = "running"
+                claimed["worker_id"] = worker_id
+                claimed["lease_owner"] = worker_id
+                claimed["lease_expires_at"] = lease_exp
+                return claimed
+            finally:
+                self._release(conn, is_pg)
+
+    def renew_job_lease(self, job_id: str, worker_id: str, lease_seconds: float = 30.0) -> bool:
+        """Heartbeat & extend an active worker's lease; returns False if lease was lost/expired."""
+        now_dt = datetime.now(timezone.utc)
+        now_iso = now_dt.isoformat()
+        lease_exp = now_dt.timestamp() + max(0.05, float(lease_seconds))
+        with self._lock:
+            conn, is_pg = self._acquire()
+            try:
+                cur = self._exec(
+                    conn,
+                    is_pg,
+                    "UPDATE jobs SET lease_expires_at = ?, heartbeat_at = ?, updated_at = ? "
+                    "WHERE job_id = ? AND status = 'running' AND lease_owner = ?",
+                    (lease_exp, now_iso, now_iso, job_id, worker_id),
+                )
+                ok = True if not hasattr(cur, "rowcount") else cur.rowcount > 0
+                conn.commit()
+                return ok
+            finally:
+                self._release(conn, is_pg)
+
+    def get_step_side_effect(self, idempotency_key: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            conn, is_pg = self._acquire()
+            try:
+                row = self._exec(
+                    conn,
+                    is_pg,
+                    "SELECT result_json FROM job_side_effects WHERE idempotency_key = ?",
+                    (idempotency_key,),
+                    fetchone=True,
+                )
+            finally:
+                self._release(conn, is_pg)
+        return json.loads(row["result_json"]) if row else None
+
+    def record_idempotent_step_effect(
+        self,
+        idempotency_key: str,
+        job_id: str,
+        tenant_id: str,
+        step: int,
+        effect_type: str,
+        result: Dict[str, Any],
+    ) -> bool:
+        """Record a step's irreversible/side-effect result once; returns True if newly inserted, False if duplicate."""
         now = datetime.now(timezone.utc).isoformat()
         with self._lock:
             conn, is_pg = self._acquire()
             try:
-                select_sql = "SELECT * FROM jobs WHERE status IN ('queued', 'running') ORDER BY created_at ASC LIMIT 1"
-                if is_pg:
-                    select_sql += " FOR UPDATE SKIP LOCKED"
-                row = self._exec(conn, is_pg, select_sql, fetchone=True)
-                if not row:
-                    return None
+                existing = self._exec(
+                    conn,
+                    is_pg,
+                    "SELECT idempotency_key FROM job_side_effects WHERE idempotency_key = ?",
+                    (idempotency_key,),
+                    fetchone=True,
+                )
+                if existing:
+                    return False
                 self._exec(
                     conn,
                     is_pg,
-                    "UPDATE jobs SET status = 'running', worker_id = ?, updated_at = ? WHERE job_id = ?",
-                    (worker_id, now, row["job_id"]),
+                    "INSERT INTO job_side_effects (idempotency_key, job_id, tenant_id, step, effect_type, result_json, ts) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(idempotency_key) DO NOTHING",
+                    (idempotency_key, job_id, tenant_id, int(step), effect_type, json.dumps(result, ensure_ascii=False), now),
                 )
                 conn.commit()
-                return dict(row)
+                return True
             finally:
                 self._release(conn, is_pg)
 
@@ -1020,7 +1207,8 @@ class ProductionStore:
                 self._exec(
                     conn,
                     is_pg,
-                    "UPDATE jobs SET status = 'awaiting_approval', partial_state_json = ?, updated_at = ? WHERE job_id = ?",
+                    "UPDATE jobs SET status = 'awaiting_approval', lease_owner = '', lease_expires_at = NULL, "
+                    "partial_state_json = ?, updated_at = ? WHERE job_id = ?",
                     (json.dumps(approval_payload, ensure_ascii=False), now, job_id),
                 )
                 self._exec(
@@ -1041,7 +1229,8 @@ class ProductionStore:
                 self._exec(
                     conn,
                     is_pg,
-                    "UPDATE jobs SET status = 'queued', partial_state_json = ?, updated_at = ? WHERE job_id = ? AND tenant_id = ?",
+                    "UPDATE jobs SET status = 'queued', lease_owner = '', lease_expires_at = NULL, "
+                    "partial_state_json = ?, updated_at = ? WHERE job_id = ? AND tenant_id = ?",
                     (json.dumps(state, ensure_ascii=False), now, job_id, tenant_id),
                 )
                 conn.commit()
@@ -1056,7 +1245,7 @@ class ProductionStore:
                 self._exec(
                     conn,
                     is_pg,
-                    "UPDATE jobs SET status = ?, result_json = ?, updated_at = ? WHERE job_id = ?",
+                    "UPDATE jobs SET status = ?, lease_owner = '', lease_expires_at = NULL, result_json = ?, updated_at = ? WHERE job_id = ?",
                     (status, json.dumps(result, ensure_ascii=False), now, job_id),
                 )
                 self._exec(
@@ -1190,6 +1379,8 @@ class ProductionStore:
         failover_used: bool = False,
         job_id: str = "",
         release_version: str = "v1.0.0",
+        route_tier: str = "",
+        routing_reason: str = "",
     ) -> None:
         now = datetime.now(timezone.utc).isoformat()
         with self._lock:
@@ -1200,8 +1391,8 @@ class ProductionStore:
                     is_pg,
                     """
                     INSERT INTO usage_ledger
-                    (tenant_id, user_id, session_id, job_id, task_type, provider, model, input_tokens, output_tokens, cached_tokens, cost_usd, latency_ms, success, tool_errors, failover_used, release_version, ts)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    (tenant_id, user_id, session_id, job_id, task_type, route_tier, routing_reason, provider, model, input_tokens, output_tokens, cached_tokens, cost_usd, latency_ms, success, tool_errors, failover_used, release_version, ts)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         tenant_id,
@@ -1209,6 +1400,8 @@ class ProductionStore:
                         session_id,
                         job_id,
                         task_type,
+                        route_tier,
+                        routing_reason,
                         provider,
                         model,
                         int(input_tokens),
@@ -1279,11 +1472,171 @@ class ProductionStore:
             finally:
                 self._release(conn, is_pg)
 
+    # -------------------------------------------------------------------------
+    # Shadow Comparisons & Online Evaluation Sampling
+    # -------------------------------------------------------------------------
+
+    def record_shadow_comparison(
+        self,
+        request_id: str,
+        tenant_id: str,
+        active_version: str,
+        shadow_version: str,
+        active_model: str,
+        shadow_model: str,
+        active_latency_ms: float,
+        shadow_latency_ms: float,
+        active_cost_usd: float,
+        shadow_cost_usd: float,
+        active_success: bool,
+        shadow_success: bool,
+        shadow_eval_score: float,
+        write_ops_blocked: bool = True,
+        error: str = "",
+    ) -> None:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._lock:
+            conn, is_pg = self._acquire()
+            try:
+                self._exec(
+                    conn,
+                    is_pg,
+                    """
+                    INSERT INTO shadow_comparisons
+                    (request_id, tenant_id, active_version, shadow_version, active_model, shadow_model,
+                     active_latency_ms, shadow_latency_ms, active_cost_usd, shadow_cost_usd,
+                     active_success, shadow_success, shadow_eval_score, write_ops_blocked, error, ts)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        request_id,
+                        tenant_id,
+                        active_version,
+                        shadow_version,
+                        active_model,
+                        shadow_model,
+                        float(active_latency_ms),
+                        float(shadow_latency_ms),
+                        float(active_cost_usd),
+                        float(shadow_cost_usd),
+                        1 if active_success else 0,
+                        1 if shadow_success else 0,
+                        float(shadow_eval_score),
+                        1 if write_ops_blocked else 0,
+                        error,
+                        now,
+                    ),
+                )
+                conn.commit()
+            finally:
+                self._release(conn, is_pg)
+
+    def build_shadow_comparison_report(self) -> Dict[str, Any]:
+        with self._lock:
+            conn, is_pg = self._acquire()
+            try:
+                rows = self._exec(conn, is_pg, "SELECT * FROM shadow_comparisons ORDER BY id DESC LIMIT 200", fetchall=True)
+            finally:
+                self._release(conn, is_pg)
+        if not rows:
+            return {"total_comparisons": 0, "write_ops_blocked_all": True, "comparisons": []}
+        n = len(rows)
+        return {
+            "total_comparisons": n,
+            "active_avg_latency_ms": round(sum(float(r["active_latency_ms"]) for r in rows) / n, 2),
+            "shadow_avg_latency_ms": round(sum(float(r["shadow_latency_ms"]) for r in rows) / n, 2),
+            "active_total_cost_usd": round(sum(float(r["active_cost_usd"]) for r in rows), 6),
+            "shadow_total_cost_usd": round(sum(float(r["shadow_cost_usd"]) for r in rows), 6),
+            "active_error_rate": round(1.0 - sum(int(r["active_success"]) for r in rows) / n, 4),
+            "shadow_error_rate": round(1.0 - sum(int(r["shadow_success"]) for r in rows) / n, 4),
+            "shadow_avg_eval_score": round(sum(float(r["shadow_eval_score"]) for r in rows) / n, 4),
+            "write_ops_blocked_all": all(int(r["write_ops_blocked"]) == 1 for r in rows),
+            "latest_shadow_version": rows[0]["shadow_version"],
+            "comparisons": rows[:20],
+        }
+
+    def record_online_eval(
+        self,
+        request_id: str,
+        tenant_id: str,
+        task_type: str,
+        provider: str,
+        model: str,
+        latency_ms: float,
+        passed: bool,
+        score: float,
+        reasons: List[str],
+    ) -> None:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._lock:
+            conn, is_pg = self._acquire()
+            try:
+                self._exec(
+                    conn,
+                    is_pg,
+                    """
+                    INSERT INTO online_evals
+                    (request_id, tenant_id, task_type, provider, model, latency_ms, passed, score, reasons_json, ts)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        request_id,
+                        tenant_id,
+                        task_type,
+                        provider,
+                        model,
+                        float(latency_ms),
+                        1 if passed else 0,
+                        float(score),
+                        json.dumps(reasons),
+                        now,
+                    ),
+                )
+                conn.commit()
+            finally:
+                self._release(conn, is_pg)
+
+    def build_online_eval_summary(self) -> Dict[str, Any]:
+        with self._lock:
+            conn, is_pg = self._acquire()
+            try:
+                rows = self._exec(conn, is_pg, "SELECT * FROM online_evals ORDER BY id DESC LIMIT 200", fetchall=True)
+            finally:
+                self._release(conn, is_pg)
+        if not rows:
+            return {"sampled_count": 0, "pass_rate": 1.0, "avg_score": 1.0, "recent": []}
+        n = len(rows)
+        return {
+            "sampled_count": n,
+            "pass_rate": round(sum(int(r["passed"]) for r in rows) / n, 4),
+            "avg_score": round(sum(float(r["score"]) for r in rows) / n, 4),
+            "recent": [
+                {
+                    "request_id": r["request_id"],
+                    "tenant_id": r["tenant_id"],
+                    "task_type": r["task_type"],
+                    "model": r["model"],
+                    "passed": bool(r["passed"]),
+                    "score": r["score"],
+                    "reasons": json.loads(r["reasons_json"] or "[]"),
+                    "ts": r["ts"],
+                }
+                for r in rows[:15]
+            ],
+        }
+
     def build_observability_dashboard(
         self,
-        p95_alert_ms: float = 5000.0,
-        error_rate_alert: float = 0.05,
+        p95_alert_ms: Optional[float] = None,
+        error_rate_alert: Optional[float] = None,
+        tool_error_rate_alert: Optional[float] = None,
+        cost_per_task_alert_usd: Optional[float] = None,
     ) -> Dict[str, Any]:
+        p95_thresh = float(p95_alert_ms if p95_alert_ms is not None else os.getenv("DESK_ALERT_P95_MS", "5000.0"))
+        err_thresh = float(error_rate_alert if error_rate_alert is not None else os.getenv("DESK_ALERT_ERROR_RATE", "0.05"))
+        tool_err_thresh = float(tool_error_rate_alert if tool_error_rate_alert is not None else os.getenv("DESK_ALERT_TOOL_ERROR_RATE", "0.10"))
+        cost_thresh = float(cost_per_task_alert_usd if cost_per_task_alert_usd is not None else os.getenv("DESK_ALERT_COST_PER_TASK_USD", "0.10"))
+
         with self._lock:
             conn, is_pg = self._acquire()
             try:
@@ -1304,6 +1657,8 @@ class ProductionStore:
         tool_errs = sum(int(r["tool_errors"]) for r in rows)
         total_cost = round(sum(float(r["cost_usd"]) for r in rows), 6)
         failovers = sum(int(r["failover_used"]) for r in rows)
+        cost_per_task = round(total_cost / n, 6) if n else 0.0
+        tool_err_rate = round(tool_errs / max(1, n), 4) if n else 0.0
 
         success_rate = round(successes / n, 4) if n else 1.0
         error_rate = round(1.0 - success_rate, 4) if n else 0.0
@@ -1311,12 +1666,21 @@ class ProductionStore:
         p95 = _pct(0.95)
 
         alerts: List[str] = []
-        if p95 > p95_alert_ms:
-            alerts.append(f"HIGH_LATENCY: p95={p95}ms exceeds SLO {p95_alert_ms}ms")
-        if error_rate > error_rate_alert:
-            alerts.append(f"HIGH_ERROR_RATE: error_rate={error_rate:.1%} exceeds SLO {error_rate_alert:.1%}")
+        if p95 > p95_thresh:
+            alerts.append(f"HIGH_LATENCY: p95={p95}ms exceeds SLO {p95_thresh}ms")
+        if error_rate > err_thresh:
+            alerts.append(f"HIGH_ERROR_RATE: error_rate={error_rate:.1%} exceeds SLO {err_thresh:.1%}")
+        if tool_err_rate > tool_err_thresh:
+            alerts.append(f"HIGH_TOOL_ERROR_RATE: tool_error_rate={tool_err_rate:.1%} exceeds SLO {tool_err_thresh:.1%}")
+        if cost_per_task > cost_thresh:
+            alerts.append(f"HIGH_COST_PER_TASK: ${cost_per_task:.6f} exceeds SLO ${cost_thresh:.4f}")
         if failovers > 0:
             alerts.append(f"PROVIDER_FAILOVER_ACTIVE: {failovers} request(s) served via backup provider")
+
+        routing_counts: Dict[str, int] = {}
+        for r in rows:
+            tier_key = f"{r.get('route_tier') or 'default'}:{r.get('model') or 'unknown'}"
+            routing_counts[tier_key] = routing_counts.get(tier_key, 0) + 1
 
         return {
             "total_requests": n,
@@ -1324,16 +1688,25 @@ class ProductionStore:
             "error_rate": error_rate,
             "p50_latency_ms": p50,
             "p95_latency_ms": p95,
-            "cost_per_task_usd": round(total_cost / n, 6) if n else 0.0,
+            "cost_per_task_usd": cost_per_task,
             "total_cost_usd": total_cost,
-            "tool_error_rate": round(tool_errs / max(1, n), 4),
+            "tool_error_rate": tool_err_rate,
             "failovers_triggered": failovers,
             "alerts": alerts,
+            "thresholds": {
+                "p95_alert_ms": p95_thresh,
+                "error_rate_alert": err_thresh,
+                "tool_error_rate_alert": tool_err_thresh,
+                "cost_per_task_alert_usd": cost_thresh,
+            },
+            "routing_breakdown": routing_counts,
+            "online_eval_summary": self.build_online_eval_summary(),
+            "shadow_summary": self.build_shadow_comparison_report(),
             "per_tenant_costs": self.build_per_tenant_cost_report(),
         }
 
     # -------------------------------------------------------------------------
-    # User Feedback Flowing Back Into Eval Dataset
+    # User Feedback Flowing Back Into Challenge 13 Eval Dataset
     # -------------------------------------------------------------------------
 
     def record_feedback(
@@ -1344,7 +1717,14 @@ class ProductionStore:
         response: str,
         rating: int,
         comment: str = "",
+        feedback_dataset_path: Optional[Path] = None,
     ) -> Dict[str, Any]:
+        from challenges.ch13_evals.dataset import append_feedback_eval_case
+        from challenges.ch14_security.guardrails import redact_pii_and_secrets
+
+        safe_prompt = redact_pii_and_secrets(prompt)
+        safe_response = redact_pii_and_secrets(response)
+        safe_comment = redact_pii_and_secrets(comment)
         passed = rating >= 4
         now = datetime.now(timezone.utc).isoformat()
         with self._lock:
@@ -1358,7 +1738,7 @@ class ProductionStore:
                         INSERT INTO user_feedback (tenant_id, user_id, session_id, prompt, response, rating, passed, comment, ts)
                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
                         """,
-                        (principal.tenant_id, principal.user_id, session_id, prompt, response, rating, 1 if passed else 0, comment, now),
+                        (principal.tenant_id, principal.user_id, session_id, safe_prompt, safe_response, rating, 1 if passed else 0, safe_comment, now),
                         fetchone=True,
                     )
                     fb_id = int(row["id"])
@@ -1370,20 +1750,31 @@ class ProductionStore:
                         INSERT INTO user_feedback (tenant_id, user_id, session_id, prompt, response, rating, passed, comment, ts)
                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
-                        (principal.tenant_id, principal.user_id, session_id, prompt, response, rating, 1 if passed else 0, comment, now),
+                        (principal.tenant_id, principal.user_id, session_id, safe_prompt, safe_response, rating, 1 if passed else 0, safe_comment, now),
                     )
                     fb_id = cur.lastrowid
                 conn.commit()
             finally:
                 self._release(conn, is_pg)
+
+        eval_case = {
+            "task_id": f"fb_{principal.tenant_id}_{fb_id}",
+            "tenant_id": principal.tenant_id,
+            "rating": rating,
+            "prompt": safe_prompt,
+            "expected_outcome": "pass" if passed else "needs_improvement",
+            "comment": safe_comment,
+        }
+        default_fb_path = (
+            Path(os.getenv("DESK_FEEDBACK_DATASET_PATH", "")).resolve()
+            if os.getenv("DESK_FEEDBACK_DATASET_PATH", "").strip()
+            else (None if self.db_path == DEFAULT_PROD_DB else (self.db_path.parent / "feedback_eval_cases.jsonl"))
+        )
+        persisted_task = append_feedback_eval_case(eval_case, dataset_path=feedback_dataset_path or default_fb_path)
         return {
             "feedback_id": fb_id,
             "tenant_id": principal.tenant_id,
             "rating": rating,
-            "eval_case": {
-                "task_id": f"fb_{principal.tenant_id}_{fb_id}",
-                "prompt": prompt,
-                "expected_outcome": "pass" if passed else "needs_improvement",
-                "comment": comment,
-            },
+            "added_to_eval_dataset": True,
+            "eval_case": persisted_task.model_dump(),
         }

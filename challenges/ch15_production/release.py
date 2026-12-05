@@ -19,6 +19,7 @@ class ReleaseConfig:
     prompt_variant: PromptVariant = "standard"
     canary_pct: int = 100
     shadow_enabled: bool = False
+    shadow_sample_rate: float = 1.0
     system_prompt_prefix: str = "You are Meridian Supply Co.'s Desk production assistant."
     created_at: str = ""
 
@@ -39,6 +40,7 @@ class ReleaseManager:
         self.releases_dir.mkdir(parents=True, exist_ok=True)
         self.shared_store = shared_store
         self.active_file = self.releases_dir / "active_release.json"
+        self.shadow_file = self.releases_dir / "shadow_release.json"
         self.history_file = self.releases_dir / "history.json"
         self._ensure_default_release()
 
@@ -74,6 +76,47 @@ class ReleaseManager:
         if not self.history_file.exists():
             return []
         return json.loads(self.history_file.read_text(encoding="utf-8"))
+
+    def set_shadow_release(self, cfg: Optional[ReleaseConfig]) -> None:
+        if cfg is None:
+            if self.shared_store is not None and hasattr(self.shared_store, "kv_delete"):
+                self.shared_store.kv_delete("desk:shadow_release")
+            if self.shadow_file.exists():
+                self.shadow_file.unlink()
+            return
+        payload = {
+            "version": cfg.version,
+            "prompt_variant": cfg.prompt_variant,
+            "canary_pct": cfg.canary_pct,
+            "shadow_enabled": True,
+            "shadow_sample_rate": cfg.shadow_sample_rate,
+            "system_prompt_prefix": cfg.system_prompt_prefix,
+            "created_at": cfg.created_at or datetime.now(timezone.utc).isoformat(),
+        }
+        if self.shared_store is not None and hasattr(self.shared_store, "kv_set"):
+            self.shared_store.kv_set("desk:shadow_release", json.dumps(payload, ensure_ascii=False))
+        else:
+            self.shadow_file.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+    def get_shadow_release(self) -> Optional[ReleaseConfig]:
+        if self.shared_store is not None and hasattr(self.shared_store, "kv_get"):
+            raw = self.shared_store.kv_get("desk:shadow_release")
+            if raw:
+                return ReleaseConfig(**json.loads(raw))
+        if self.shadow_file.exists():
+            return ReleaseConfig(**json.loads(self.shadow_file.read_text(encoding="utf-8")))
+        active = self.get_active_release()
+        if active.shadow_enabled:
+            return ReleaseConfig(
+                version=f"{active.version}-shadow",
+                prompt_variant=active.prompt_variant,
+                canary_pct=0,
+                shadow_enabled=True,
+                shadow_sample_rate=active.shadow_sample_rate,
+                system_prompt_prefix=f"You are Meridian Supply Co.'s Desk shadow candidate ({active.version}).",
+                created_at=active.created_at,
+            )
+        return None
 
     def select_effective_version(self, request_key: str) -> ReleaseConfig:
         """Select active release or canary split deterministically for incoming request."""
@@ -131,9 +174,24 @@ class ReleaseManager:
             "prompt_variant": prompt_variant,
             "canary_pct": canary_pct,
             "shadow_enabled": shadow_enabled,
+            "shadow_sample_rate": 1.0,
             "system_prompt_prefix": f"You are Meridian Supply Co.'s Desk assistant ({version}).",
             "created_at": datetime.now(timezone.utc).isoformat(),
         }
+        if shadow_enabled and canary_pct == 0:
+            # Pure shadow mode: candidate executes silently while active_release stays 100% primary
+            self.set_shadow_release(ReleaseConfig(**rel_data))
+            return {
+                "deployed": True,
+                "shadow_only": True,
+                "blocked_by_eval_gate": False,
+                "active_version": self.get_active_release().version,
+                "shadow_version": version,
+                "canary_pct": 0,
+                "shadow_enabled": True,
+                "eval_pass_rate": scorecard.overall_pass_rate,
+            }
+
         if self.shared_store is not None and hasattr(self.shared_store, "save_release"):
             self.shared_store.save_release(rel_data, make_active=True)
         else:
@@ -143,6 +201,10 @@ class ReleaseManager:
             hist = self.get_history()
             hist.append(rel_data)
             self.history_file.write_text(json.dumps(hist, indent=2), encoding="utf-8")
+        if shadow_enabled:
+            self.set_shadow_release(ReleaseConfig(**rel_data))
+        else:
+            self.set_shadow_release(None)
 
         return {
             "deployed": True,
@@ -155,6 +217,9 @@ class ReleaseManager:
 
     def rollback(self) -> Dict[str, Any]:
         """One-step instant rollback to the previous verified release."""
+        self.set_shadow_release(None)
+        if self.shared_store is not None and hasattr(self.shared_store, "rollback_release_record"):
+            return self.shared_store.rollback_release_record()
         if self.shared_store is not None and hasattr(self.shared_store, "rollback_release_record"):
             return self.shared_store.rollback_release_record()
         hist = self.get_history()

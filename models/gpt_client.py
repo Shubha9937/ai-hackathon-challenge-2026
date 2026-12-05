@@ -30,9 +30,15 @@ logger = logging.getLogger(__name__)
 class GPTClient(BaseModelClient):
     """Client for GPT deployment via OpenAI Python SDK Responses API."""
 
-    def __init__(self, settings: Optional[Settings] = None, client: Optional[openai.OpenAI] = None):
+    def __init__(
+        self,
+        settings: Optional[Settings] = None,
+        client: Optional[openai.OpenAI] = None,
+        model_name: Optional[str] = None,
+    ):
         self.settings = settings or get_settings()
-        super().__init__(provider_name="gpt", model_name=self.settings.gpt_model)
+        super().__init__(provider_name="gpt", model_name=model_name or self.settings.gpt_model)
+        self.last_stream_usage: Optional[TokenUsage] = None
 
         if client is not None:
             self._client = client
@@ -51,7 +57,7 @@ class GPTClient(BaseModelClient):
 
     def calculate_cost(self, input_tokens: int, output_tokens: int) -> float:
         """Calculate estimated USD cost."""
-        return self.settings.calculate_cost("gpt", input_tokens, output_tokens)
+        return self.settings.calculate_cost("gpt", input_tokens, output_tokens, model_name=self.model_name)
 
     def _execute_with_retry(self, operation_name: str, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         """Execute an API call with exponential backoff on rate limits and transient errors."""
@@ -224,6 +230,7 @@ class GPTClient(BaseModelClient):
                 params["temperature"] = temperature
             return self._client.responses.create(**params)
 
+        self.last_stream_usage = None
         event_stream = self._execute_with_retry("stream", _start_stream)
         for event in event_stream:
             if isinstance(event, ResponseTextDeltaEvent):
@@ -231,6 +238,16 @@ class GPTClient(BaseModelClient):
                     yield event.delta
             elif hasattr(event, "delta") and isinstance(getattr(event, "delta"), str):
                 yield event.delta
+            resp_obj = getattr(event, "response", None)
+            if resp_obj is not None and getattr(resp_obj, "usage", None) is not None:
+                u = resp_obj.usage
+                in_tok = int(getattr(u, "input_tokens", 0) or 0)
+                out_tok = int(getattr(u, "output_tokens", 0) or 0)
+                self.last_stream_usage = TokenUsage(
+                    input_tokens=in_tok,
+                    output_tokens=out_tok,
+                    total_tokens=int(getattr(u, "total_tokens", in_tok + out_tok) or (in_tok + out_tok)),
+                )
 
     def generate_structured(
         self,

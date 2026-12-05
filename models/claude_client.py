@@ -29,9 +29,15 @@ logger = logging.getLogger(__name__)
 class ClaudeClient(BaseModelClient):
     """Client for Claude deployment via AnthropicFoundry SDK Messages API."""
 
-    def __init__(self, settings: Optional[Settings] = None, client: Optional[anthropic.AnthropicFoundry] = None):
+    def __init__(
+        self,
+        settings: Optional[Settings] = None,
+        client: Optional[anthropic.AnthropicFoundry] = None,
+        model_name: Optional[str] = None,
+    ):
         self.settings = settings or get_settings()
-        super().__init__(provider_name="claude", model_name=self.settings.claude_model)
+        super().__init__(provider_name="claude", model_name=model_name or self.settings.claude_model)
+        self.last_stream_usage: Optional[TokenUsage] = None
 
         if client is not None:
             self._client = client
@@ -52,7 +58,7 @@ class ClaudeClient(BaseModelClient):
 
     def calculate_cost(self, input_tokens: int, output_tokens: int) -> float:
         """Calculate estimated USD cost."""
-        return self.settings.calculate_cost("claude", input_tokens, output_tokens)
+        return self.settings.calculate_cost("claude", input_tokens, output_tokens, model_name=self.model_name)
 
     def _execute_with_retry(self, operation_name: str, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
         """Execute an API call with exponential backoff on rate limits and transient errors."""
@@ -252,10 +258,26 @@ class ClaudeClient(BaseModelClient):
         def _get_stream():
             return self._client.messages.stream(**params)
 
+        self.last_stream_usage = None
         stream_ctx = self._execute_with_retry("stream", _get_stream)
         with stream_ctx as stream:
             for text in stream.text_stream:
                 yield text
+            try:
+                final_msg = stream.get_final_message()
+                u = getattr(final_msg, "usage", None)
+                if u is not None:
+                    in_tok = int(getattr(u, "input_tokens", 0) or 0)
+                    out_tok = int(getattr(u, "output_tokens", 0) or 0)
+                    cached_tok = int(getattr(u, "cache_read_input_tokens", 0) or 0)
+                    self.last_stream_usage = TokenUsage(
+                        input_tokens=in_tok,
+                        output_tokens=out_tok,
+                        total_tokens=in_tok + out_tok,
+                        cached_tokens=cached_tok,
+                    )
+            except Exception:
+                pass
 
     def generate_structured(
         self,

@@ -26,7 +26,7 @@ from challenges.ch11_durable_workflows.refund_workflow import (
 from challenges.ch12_multi_agent.orchestrator import MultiAgentAuditConfig, run_multi_agent_audit
 from challenges.ch12_multi_agent.subagents import PricingMismatchFinding, VerifierAgent
 from challenges.ch12_multi_agent.blackboard import AuditBlackboard
-from challenges.ch13_evals.dataset import EvalTask, build_eval_dataset_55
+from challenges.ch13_evals.dataset import EvalTask, build_combined_eval_dataset, build_eval_dataset_55
 from challenges.ch13_evals.graders import (
     CodeBasedGrader,
     GraderOutcome,
@@ -60,6 +60,8 @@ class EvalSuiteConfig:
     reports_dir: Path = DEFAULT_REPORTS_DIR
     otlp_endpoint: Optional[str] = None
     max_tasks: Optional[int] = None
+    include_feedback_cases: bool = False
+    feedback_cases_path: Optional[Path] = None
 
 
 @dataclass
@@ -569,8 +571,12 @@ class EvalSuiteRunner:
         # 1. Calibrate Judge against 20 Human Labels
         calibration = judge_grader.calibrate_against_human_labels()
 
-        # 2. Run 55 tasks x K isolated trials
-        all_tasks = build_eval_dataset_55()
+        # 2. Run 55 core tasks (+ optional promoted user-feedback cases) x K isolated trials
+        all_tasks = (
+            build_combined_eval_dataset(cfg.feedback_cases_path)
+            if cfg.include_feedback_cases
+            else build_eval_dataset_55()
+        )
         if cfg.max_tasks:
             all_tasks = all_tasks[: cfg.max_tasks]
 

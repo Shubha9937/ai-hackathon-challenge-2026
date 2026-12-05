@@ -286,6 +286,12 @@ def render_admin_html(release_version: str, nonce: str) -> str:
         addKpi(strip, "Success Rate", (dash.success_rate * 100).toFixed(1) + "%");
         addKpi(strip, "p50 / p95 (ms)", dash.p50_latency_ms + " / " + dash.p95_latency_ms);
         addKpi(strip, "Total Cost", "$" + Number(dash.total_cost_usd || 0).toFixed(6));
+        addKpi(strip, "Cost / Task", "$" + Number(dash.cost_per_task_usd || 0).toFixed(6));
+        addKpi(strip, "Tool Error", (Number(dash.tool_error_rate || 0) * 100).toFixed(1) + "%");
+        const onlineEv = dash.online_eval_summary || {{}};
+        addKpi(strip, "Online Eval", onlineEv.sampled_count ? ((Number(onlineEv.pass_rate || 0) * 100).toFixed(1) + "% (" + onlineEv.sampled_count + ")") : "0 sampled");
+        const sh = dash.shadow_release;
+        addKpi(strip, "Shadow", sh && sh.shadow_enabled ? ((sh.version || sh.shadow_release) + " (" + Math.round(Number(sh.shadow_sample_rate || 0) * 100) + "%)") : "Off");
 
         const alertsBox = document.getElementById("alerts-box");
         alertsBox.textContent = (dash.alerts && dash.alerts.length) ? ("Alerts: " + dash.alerts.join(" | ")) : "SLO Status: Healthy (0 alerts)";
@@ -453,6 +459,8 @@ def render_admin_html(release_version: str, nonce: str) -> str:
                 const payload = JSON.parse(line.slice(5).trim());
                 if (curEvent === "delta" && payload.delta) {{
                   outEl.textContent += payload.delta;
+                }} else if (curEvent === "error") {{
+                  metaEl.textContent = "Stream error: " + (payload.error || "Unknown streaming failure");
                 }} else if (curEvent === "done") {{
                   metaEl.textContent = "provider=" + payload.provider + " | model=" + payload.model + " | tier=" + payload.route_tier + " | failover=" + payload.failover_used + " | latency=" + payload.latency_ms + "ms | cost=$" + payload.cost_usd;
                 }}

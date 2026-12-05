@@ -10,6 +10,7 @@ from typing import Optional
 from challenges.ch07_agent_loop.agent import AgentConfig
 from challenges.ch07_agent_loop.desk import format_run_output
 from challenges.ch08_mcp.agent import run_mcp_agent_loop
+from challenges.ch08_mcp.load_balancer import run_mcp_lb
 from challenges.ch08_mcp.mcp_client import MCPAgentToolManager
 from challenges.ch08_mcp.meridian_ops_server import main as server_main
 from config.settings import ConfigurationError
@@ -49,6 +50,16 @@ def build_parser() -> argparse.ArgumentParser:
     serve_p.add_argument("--host", default="127.0.0.1")
     serve_p.add_argument("--port", type=int, default=8765)
 
+    # serve-lb
+    lb_p = subparsers.add_parser("serve-lb", help="Run health-checked load balancer over multiple MCP instances")
+    lb_p.add_argument("--host", default="127.0.0.1")
+    lb_p.add_argument("--port", type=int, default=8760)
+    lb_p.add_argument(
+        "--backends",
+        default="http://127.0.0.1:8765,http://127.0.0.1:8766",
+        help="Comma-separated upstream MCP instance URLs",
+    )
+
     # run / ask
     for cmd in ("run", "ask"):
         run_p = subparsers.add_parser(cmd, help="Run Desk MCP client agent on a task")
@@ -76,6 +87,11 @@ def main(args: Optional[list[str]] = None) -> int:
 
     elif parsed.subcommand == "serve":
         return server_main(["--transport", parsed.transport, "--host", parsed.host, "--port", str(parsed.port)])
+
+    elif parsed.subcommand == "serve-lb":
+        backend_urls = [u.strip() for u in parsed.backends.split(",") if u.strip()]
+        run_mcp_lb(host=parsed.host, port=parsed.port, backend_urls=backend_urls)
+        return 0
 
     elif parsed.subcommand in ("run", "ask"):
         task = parsed.task.strip()

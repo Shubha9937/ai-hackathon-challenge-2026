@@ -28,6 +28,9 @@ class Settings(BaseModel):
     gpt_model: str = Field(
         default_factory=lambda: os.getenv("GPT_MODEL", "gpt-6.2-sol")
     )
+    gpt_fast_model: str = Field(
+        default_factory=lambda: os.getenv("GPT_FAST_MODEL", "gpt-5-mini")
+    )
 
     # Claude Deployment (AnthropicFoundry SDK, Messages API)
     claude_endpoint: Optional[str] = Field(
@@ -38,6 +41,9 @@ class Settings(BaseModel):
     )
     claude_model: str = Field(
         default_factory=lambda: os.getenv("CLAUDE_MODEL", "claude-sonnet-5-5")
+    )
+    claude_fast_model: str = Field(
+        default_factory=lambda: os.getenv("CLAUDE_FAST_MODEL", "claude-haiku-4-5")
     )
 
     # Active Provider
@@ -52,11 +58,23 @@ class Settings(BaseModel):
     gpt_output_cost_per_mtok: float = Field(
         default_factory=lambda: float(os.getenv("GPT_OUTPUT_COST_PER_MTOK", "10.00"))
     )
+    gpt_fast_input_cost_per_mtok: float = Field(
+        default_factory=lambda: float(os.getenv("GPT_FAST_INPUT_COST_PER_MTOK", "0.40"))
+    )
+    gpt_fast_output_cost_per_mtok: float = Field(
+        default_factory=lambda: float(os.getenv("GPT_FAST_OUTPUT_COST_PER_MTOK", "1.60"))
+    )
     claude_input_cost_per_mtok: float = Field(
         default_factory=lambda: float(os.getenv("CLAUDE_INPUT_COST_PER_MTOK", "3.00"))
     )
     claude_output_cost_per_mtok: float = Field(
         default_factory=lambda: float(os.getenv("CLAUDE_OUTPUT_COST_PER_MTOK", "15.00"))
+    )
+    claude_fast_input_cost_per_mtok: float = Field(
+        default_factory=lambda: float(os.getenv("CLAUDE_FAST_INPUT_COST_PER_MTOK", "0.80"))
+    )
+    claude_fast_output_cost_per_mtok: float = Field(
+        default_factory=lambda: float(os.getenv("CLAUDE_FAST_OUTPUT_COST_PER_MTOK", "4.00"))
     )
 
     # Conversation & Operational Settings
@@ -106,15 +124,31 @@ class Settings(BaseModel):
                 f"Unsupported model provider: '{provider}'. Allowed providers are 'gpt' and 'claude'."
             )
 
-    def calculate_cost(self, provider: str, input_tokens: int, output_tokens: int) -> float:
+    def calculate_cost(
+        self,
+        provider: str,
+        input_tokens: int,
+        output_tokens: int,
+        model_name: Optional[str] = None,
+    ) -> float:
         """Calculate estimated cost in USD based on configurable pricing per million tokens."""
         normalized = provider.lower().strip()
+        m_low = (model_name or "").lower().strip()
+        is_fast = bool(m_low and ("mini" in m_low or "haiku" in m_low or m_low in {self.gpt_fast_model.lower(), self.claude_fast_model.lower()}))
         if normalized == "gpt":
-            input_rate = self.gpt_input_cost_per_mtok / 1_000_000.0
-            output_rate = self.gpt_output_cost_per_mtok / 1_000_000.0
+            if is_fast and self.gpt_fast_model.lower() != self.gpt_model.lower():
+                input_rate = self.gpt_fast_input_cost_per_mtok / 1_000_000.0
+                output_rate = self.gpt_fast_output_cost_per_mtok / 1_000_000.0
+            else:
+                input_rate = self.gpt_input_cost_per_mtok / 1_000_000.0
+                output_rate = self.gpt_output_cost_per_mtok / 1_000_000.0
         elif normalized == "claude":
-            input_rate = self.claude_input_cost_per_mtok / 1_000_000.0
-            output_rate = self.claude_output_cost_per_mtok / 1_000_000.0
+            if is_fast and self.claude_fast_model.lower() != self.claude_model.lower():
+                input_rate = self.claude_fast_input_cost_per_mtok / 1_000_000.0
+                output_rate = self.claude_fast_output_cost_per_mtok / 1_000_000.0
+            else:
+                input_rate = self.claude_input_cost_per_mtok / 1_000_000.0
+                output_rate = self.claude_output_cost_per_mtok / 1_000_000.0
         else:
             return 0.0
 

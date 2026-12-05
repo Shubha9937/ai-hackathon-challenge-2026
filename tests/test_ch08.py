@@ -510,3 +510,153 @@ def test_independent_official_mcp_sdk_client_and_desktop_config(tmp_path: Path, 
 
     asyncio.run(_run_official_sdk())
 
+
+def test_mcp_load_balancer_health_failover_and_identity_propagation(tmp_path: Path):
+    """Verify multi-instance MCP Load Balancer health checks, scope/identity propagation, and live crash failover."""
+    import asyncio
+    import socket
+    import subprocess
+    import sys
+    import time
+
+    from challenges.ch08_mcp.load_balancer import MCPLoadBalancer
+    from challenges.ch15_production.storage import ProductionStore
+
+    def _free_port() -> int:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("127.0.0.1", 0))
+            return int(s.getsockname()[1])
+
+    p1 = _free_port()
+    p2 = _free_port()
+    lb_port = _free_port()
+
+    proc1 = subprocess.Popen(
+        [sys.executable, "-m", "challenges.ch08_mcp.meridian_ops_server", "--transport", "http", "--host", "127.0.0.1", "--port", str(p1), "--instance-id", "mcp-node-1"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    proc2 = subprocess.Popen(
+        [sys.executable, "-m", "challenges.ch08_mcp.meridian_ops_server", "--transport", "http", "--host", "127.0.0.1", "--port", str(p2), "--instance-id", "mcp-node-2"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    lb_proc = subprocess.Popen(
+        [sys.executable, "-m", "challenges.ch08_mcp.desk", "serve-lb", "--host", "127.0.0.1", "--port", str(lb_port), "--backends", f"http://127.0.0.1:{p1},http://127.0.0.1:{p2}"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+
+    try:
+        lb_health_url = f"http://127.0.0.1:{lb_port}/health"
+        lb_mcp_url = f"http://127.0.0.1:{lb_port}/mcp"
+
+        # Wait until both backends report healthy through LB /health
+        ready = False
+        for _ in range(40):
+            try:
+                hr = httpx.get(lb_health_url, timeout=1.0)
+                if hr.status_code == 200 and hr.json().get("healthy_backends") == 2:
+                    ready = True
+                    break
+            except Exception:
+                pass
+            time.sleep(0.25)
+        assert ready, "MCP Load Balancer and 2 upstream instances did not become healthy in time"
+
+        # 1. Unauthenticated request through LB rejected (401)
+        unauth = httpx.post(lb_mcp_url, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, timeout=2.0)
+        assert unauth.status_code == 401
+
+        # 2. Verify round-robin traffic hits BOTH mcp-node-1 and mcp-node-2 and scopes are enforced
+        headers_read = {
+            "Authorization": f"Bearer {DEFAULT_READ_TOKEN}",
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+            "MCP-Protocol-Version": "2026-07-28",
+        }
+        seen_instances = set()
+        for i in range(4):
+            r = httpx.post(
+                lb_mcp_url,
+                headers=headers_read,
+                json={
+                    "jsonrpc": "2.0",
+                    "id": i + 1,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "get_order",
+                        "arguments": {"order_id": "ORD-2026-1008"},
+                        "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}},
+                    },
+                },
+                timeout=3.0,
+            )
+            assert r.status_code == 200
+            assert r.json()["result"]["isError"] is False
+            if "x-mcp-instance" in r.headers:
+                seen_instances.add(r.headers["x-mcp-instance"])
+        assert len(seen_instances) == 2
+
+        # 3. Verify read token cannot call write tool through LB
+        denied = httpx.post(
+            lb_mcp_url,
+            headers=headers_read,
+            json={
+                "jsonrpc": "2.0",
+                "id": 99,
+                "method": "tools/call",
+                "params": {
+                    "name": "draft_email",
+                    "arguments": {"to": "a@b.com", "subject": "Denied", "body": "Read-only must fail"},
+                    "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}},
+                },
+            },
+            timeout=3.0,
+        )
+        assert denied.status_code == 200 and denied.json()["result"]["isError"] is True
+
+        # 4. Kill instance 1 while LB runs -> passive failover routes ALL requests to instance 2 cleanly!
+        proc1.terminate()
+        proc1.wait(timeout=5)
+        for j in range(4):
+            ok_after_kill = httpx.post(
+                lb_mcp_url,
+                headers=headers_read,
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 200 + j,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "get_order",
+                        "arguments": {"order_id": "ORD-2026-1008"},
+                        "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}},
+                    },
+                },
+                timeout=5.0,
+            )
+            assert ok_after_kill.status_code == 200
+            assert ok_after_kill.json()["result"]["isError"] is False
+            assert ok_after_kill.headers.get("x-mcp-instance") == "mcp-node-2"
+
+        hr_after = httpx.get(lb_health_url, timeout=2.0)
+        assert hr_after.status_code == 200
+        assert hr_after.json()["healthy_backends"] == 1
+
+        # 5. Direct identity header propagation check with ProductionStore
+        store = ProductionStore(db_path=tmp_path / "lb_auth.db")
+        lb_unit = MCPLoadBalancer([f"http://127.0.0.1:{p2}"], prod_store=store)
+        hdrs, err_resp = lb_unit._build_upstream_headers({"authorization": "Bearer tok-tenant-a-ops"})
+        assert err_resp is None
+        assert hdrs["X-Desk-Tenant-Id"] == "tenant_a"
+        assert hdrs["X-Desk-MCP-Scopes"] == "read,write"
+    finally:
+        for p in (lb_proc, proc1, proc2):
+            if p.poll() is None:
+                p.terminate()
+                try:
+                    p.wait(timeout=3)
+                except Exception:
+                    p.kill()
+
+

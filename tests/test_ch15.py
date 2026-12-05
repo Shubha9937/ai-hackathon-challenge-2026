@@ -164,13 +164,14 @@ def test_chaos_long_job_survives_worker_restart_and_approval_webhook(tmp_path: P
             assert sub.status_code == 202
             jid = sub.json()["job_id"]
 
-            w1 = BackgroundJobWorker("worker_1", store, gw, ts, workdirs_root=tmp_path / "wd", step_delay_s=0.0)
+            w1 = BackgroundJobWorker("worker_1", store, gw, ts, workdirs_root=tmp_path / "wd", step_delay_s=0.0, lease_seconds=0.15)
             w1.process_one(fail_after_step=2)  # Crash simulated mid-job!
             mid = c.get(f"/v1/jobs/{jid}", headers={"Authorization": "Bearer tok-tenant-a-ops"}).json()
             assert mid["status"] == "running"
             assert mid["checkpoint_step"] == 2
 
-            w2 = BackgroundJobWorker("worker_2", store, gw, ts, workdirs_root=tmp_path / "wd", step_delay_s=0.0)
+            time.sleep(0.2)
+            w2 = BackgroundJobWorker("worker_2", store, gw, ts, workdirs_root=tmp_path / "wd", step_delay_s=0.0, lease_seconds=0.15)
             w2.process_one()
             done = c.get(f"/v1/jobs/{jid}", headers={"Authorization": "Bearer tok-tenant-a-ops"}).json()
             assert done["status"] == "completed"
@@ -807,5 +808,239 @@ def test_session_workdir_path_traversal_blocked_and_server_uuid_enforced(tmp_pat
     actual_wd = Path(job_rec["result"]["session_workdir"]).resolve()
     assert str(actual_wd).startswith(str(wd_root) + os.sep)
     assert actual_wd.name.startswith("wd_")
+
+
+def test_genuine_incremental_sse_streaming_and_failover(tmp_path: Path):
+    from starlette.testclient import TestClient
+    from challenges.ch15_production.gateway import GatewayRequest
+    from models.base_client import TokenUsage
+
+    class IncrementalStreamProvider:
+        def __init__(self, provider_name: str, model_name: str, chunks=None, fail_before_emit: bool = False):
+            self.provider_name = provider_name
+            self.model_name = model_name
+            self.chunks = chunks or ["Order ", "ORD-2026-1008 ", "is verified in stock."]
+            self.fail_before_emit = fail_before_emit
+            self.last_stream_usage = None
+            self.emitted_before_consumption = []
+
+        def stream(self, messages, system=None, max_tokens=None):
+            if self.fail_before_emit:
+                raise RuntimeError(f"{self.provider_name} upstream stream handshake timeout")
+            for idx, ch in enumerate(self.chunks):
+                self.emitted_before_consumption.append(idx)
+                yield ch
+            self.last_stream_usage = TokenUsage(input_tokens=40, output_tokens=15, total_tokens=55)
+
+        def generate(self, messages, system=None, max_tokens=None):
+            raise AssertionError("generate() must NOT be called when stream() is supported!")
+
+    store = ProductionStore(db_path=tmp_path / "stream.db")
+    primary_failing = IncrementalStreamProvider("gpt", "gpt-5.4", fail_before_emit=True)
+    backup_streamer = IncrementalStreamProvider(
+        "claude",
+        "claude-sonnet-4-6",
+        chunks=["Backup ", "stream ", "secret sk-1234567890abcdef123456 ", "complete."],
+    )
+    gw = MeridianAIGateway(
+        store=store,
+        providers={"gpt": primary_failing, "claude": backup_streamer},
+        traces_dir=tmp_path / "traces",
+        online_eval_sample_rate=0.0,
+    )
+    principal = store.authenticate("Bearer tok-tenant-a-ops")
+    assert principal is not None
+
+    # 1. Verify incremental consumption (chunk 0 yields BEFORE chunk 2 is produced!) + pre-delta failover + redaction
+    gen = gw.stream_sse_chunks(
+        GatewayRequest(principal=principal, session_id="stream-inc-1", prompt="Stream order status", task_type="planning", use_cache=False)
+    )
+    first_event = next(gen)
+    assert first_event["event"] == "delta"
+    assert first_event["data"]["delta"] == "Backup "
+    # Generator has NOT produced chunk 2 yet -> proves real token-by-token streaming!
+    assert len(backup_streamer.emitted_before_consumption) == 1
+
+    rest_events = list(gen)
+    all_events = [first_event] + rest_events
+    deltas = "".join(ev["data"]["delta"] for ev in all_events if ev["event"] == "delta")
+    assert "Backup stream" in deltas
+    assert "sk-1234567890" not in deltas
+    done = [ev for ev in all_events if ev["event"] == "done"][0]
+    assert done["data"]["failover_used"] is True
+    assert done["data"]["streamed"] is True
+    assert done["data"]["input_tokens"] == 40
+    assert done["data"]["output_tokens"] == 15
+
+    # 2. Verify live HTTP /v1/chat/stream SSE response and error event when all providers fail
+    app = create_production_app(
+        store=store,
+        gateway=MeridianAIGateway(store=store, providers={"gpt": FastMockProvider("gpt", "gpt-5.4", fail_always=True), "claude": IncrementalStreamProvider("claude", "claude-sonnet-4-6", fail_before_emit=True)}, traces_dir=tmp_path / "traces"),
+        tenant_stores=TenantIsolatedStores(tenants_root=tmp_path / "tenants"),
+        release_mgr=ReleaseManager(releases_dir=tmp_path / "releases"),
+    )
+    client = TestClient(app)
+    r_err = client.post(
+        "/v1/chat/stream",
+        headers={"Authorization": "Bearer tok-tenant-a-ops"},
+        json={"prompt": "Trigger provider failure", "session_id": "sse-err-1"},
+    )
+    assert r_err.status_code == 200
+    assert "event: error" in r_err.text and "provider_error" in r_err.text
+
+
+def test_worker_atomic_leases_expiry_reclaim_and_idempotency(tmp_path: Path):
+    from starlette.testclient import TestClient
+
+    class CountingProvider:
+        def __init__(self):
+            self.provider_name = "gpt"
+            self.model_name = "gpt-5.4"
+            self.calls_by_prompt = []
+
+        def generate(self, messages, system=None, max_tokens=None):
+            text = messages[-1].content
+            self.calls_by_prompt.append(text)
+            return ModelResponse(
+                content=f"Executed {text[:40]}",
+                usage=TokenUsage(input_tokens=50, output_tokens=20, total_tokens=70),
+                latency_seconds=0.005,
+                model=self.model_name,
+                provider=self.provider_name,
+                cost_usd=0.0004,
+            )
+
+    store = ProductionStore(db_path=tmp_path / "leases.db")
+    counting_prov = CountingProvider()
+    gw = MeridianAIGateway(store=store, providers={"gpt": counting_prov, "claude": counting_prov}, traces_dir=tmp_path / "traces")
+    ts = TenantIsolatedStores(tenants_root=tmp_path / "tenants")
+    app = create_production_app(store=store, gateway=gw, tenant_stores=ts, release_mgr=ReleaseManager(releases_dir=tmp_path / "releases"))
+    client = TestClient(app)
+
+    hdr = {"Authorization": "Bearer tok-tenant-a-ops", "Idempotency-Key": "job-idem-xyz"}
+    r1 = client.post("/v1/jobs", headers=hdr, json={"task": "Run idempotent 3-step audit", "session_id": "s-lease-1", "total_steps": 3})
+    r2 = client.post("/v1/jobs", headers=hdr, json={"task": "Run idempotent 3-step audit", "session_id": "s-lease-1", "total_steps": 3})
+    assert r1.status_code == 202 and r2.status_code == 202
+    assert r1.json()["job_id"] == r2.json()["job_id"]
+    jid = r1.json()["job_id"]
+
+    # Worker 1 claims with short lease and crashes after step 2
+    wd_root = tmp_path / "workdirs"
+    w1 = BackgroundJobWorker("worker_1", store, gw, ts, workdirs_root=wd_root, step_delay_s=0.0, lease_seconds=0.35)
+    w2 = BackgroundJobWorker("worker_2", store, gw, ts, workdirs_root=wd_root, step_delay_s=0.0, lease_seconds=0.35)
+    assert w1.process_one(fail_after_step=2) == jid
+    assert len(counting_prov.calls_by_prompt) == 2
+
+    # Active lease prevents Worker 2 from stealing the running job
+    assert w2.process_one() is None
+
+    # After lease expires, Worker 2 reclaims and ONLY runs step 3 (steps 1-2 replayed via side-effect idempotency!)
+    time.sleep(0.45)
+    assert w2.process_one() == jid
+    assert len(counting_prov.calls_by_prompt) == 3  # Zero duplicate step calls!
+
+    job_after = store.get_job(jid, tenant_id="tenant_a")
+    assert job_after is not None and job_after["status"] == "completed"
+    assert job_after["checkpoint_step"] == 3
+    events = store.get_job_events(jid, tenant_id="tenant_a")
+    assert any(ev["event_type"] == "job_lease_reclaimed" for ev in events)
+
+
+def test_read_only_shadow_deployment_and_routing_quality_and_observability(tmp_path: Path):
+    from starlette.testclient import TestClient
+    from challenges.ch15_production.gateway import GatewayRequest, evaluate_model_routing_quality
+
+    store = ProductionStore(db_path=tmp_path / "shadow_obs.db")
+    providers = {
+        "gpt_fast": FastMockProvider("gpt", "gpt-5-mini"),
+        "claude_fast": FastMockProvider("claude", "claude-haiku-4-5"),
+        "gpt": FastMockProvider("gpt", "gpt-5.4"),
+        "claude": FastMockProvider("claude", "claude-sonnet-4-6"),
+    }
+    gw = MeridianAIGateway(
+        store=store,
+        providers=providers,
+        traces_dir=tmp_path / "traces",
+        online_eval_sample_rate=1.0,
+    )
+    rel = ReleaseManager(releases_dir=tmp_path / "releases")
+    app = create_production_app(
+        store=store,
+        gateway=gw,
+        tenant_stores=TenantIsolatedStores(tenants_root=tmp_path / "tenants"),
+        release_mgr=rel,
+    )
+    client = TestClient(app)
+    admin_hdr = {"Authorization": "Bearer tok-admin"}
+    ops_hdr = {"Authorization": "Bearer tok-tenant-a-ops"}
+
+    # 1. Non-admin cannot toggle shadow mode; admin can
+    assert client.post("/v1/releases/shadow", headers=ops_hdr, json={"version": "v1.2.0-rc", "sample_rate": 1.0}).status_code == 403
+    r_sh = client.post("/v1/releases/shadow", headers=admin_hdr, json={"version": "v1.2.0-rc", "sample_rate": 1.0})
+    assert r_sh.status_code == 200 and r_sh.json()["shadow_enabled"] is True
+
+    # 2. Execute read-only shadow comparison (writes blocked, errors isolated from user)
+    p = store.authenticate("Bearer tok-tenant-a-ops")
+    assert p is not None
+    req = GatewayRequest(principal=p, session_id="shadow-s1", prompt="Cancel order ORD-2026-1008 and issue refund", task_type="planning", use_cache=False)
+    active_resp = gw.execute(req)
+    failing_shadow_prov = {
+        "gpt": FastMockProvider("gpt", "gpt-5.4-rc", fail_always=True),
+        "claude": FastMockProvider("claude", "claude-sonnet-4-6-rc", fail_always=True),
+    }
+    comp = gw.execute_shadow(req, active_resp, shadow_release="v1.2.0-rc", shadow_providers=failing_shadow_prov)
+    assert comp["write_ops_blocked"] is True
+    assert comp["shadow_error"] != ""
+
+    sum_resp = client.get("/v1/releases/shadow/summary", headers=ops_hdr)
+    assert sum_resp.status_code == 200
+    assert sum_resp.json()["comparison_report"]["total_comparisons"] == 1
+    assert sum_resp.json()["comparison_report"]["shadow_error_rate"] == 1.0
+
+    # 3. Tiered model routing evaluation & cost savings check
+    routing_eval = evaluate_model_routing_quality(gw, p)
+    assert routing_eval["quality_pass_rate"] == 1.0
+    tiers = {r["task_type"]: r["route_tier"] for r in routing_eval["results"]}
+    assert tiers["classification"] == "fast_cheap"
+    assert tiers["extraction"] == "fast_cheap"
+    assert tiers["planning"] == "strong_planning"
+    assert all(r["routing_reason"] for r in routing_eval["results"])
+
+    # 4. Online evals + feedback dataset linkage + configurable alerts
+    ev_ep = client.get("/v1/evals/online", headers=ops_hdr)
+    assert ev_ep.status_code == 200 and ev_ep.json()["sampled_count"] >= 1
+
+    fb = client.post(
+        "/v1/feedback",
+        headers=ops_hdr,
+        json={"session_id": "shadow-s1", "prompt": "Where is ORD-2026-1008?", "response": "Checking.", "rating": 2, "comment": "Too brief"},
+    )
+    assert fb.status_code == 200 and fb.json()["added_to_eval_dataset"] is True and "eval_case" in fb.json()
+
+    # Trigger tool error rate & cost alerts via configurable thresholds
+    store.record_usage(
+        tenant_id="tenant_a",
+        user_id="u1",
+        session_id="s_err",
+        task_type="planning",
+        provider="gpt",
+        model="gpt-5.4",
+        input_tokens=10,
+        output_tokens=5,
+        cached_tokens=0,
+        cost_usd=0.50,
+        latency_ms=100.0,
+        success=False,
+        tool_errors=1,
+        failover_used=True,
+        release_version="v1.0.0",
+        route_tier="strong_planning",
+        routing_reason="test",
+    )
+    dash = store.build_observability_dashboard(tool_error_rate_alert=0.05, cost_per_task_alert_usd=0.01)
+    assert any("HIGH_TOOL_ERROR_RATE" in a for a in dash["alerts"])
+    assert any("HIGH_COST_PER_TASK" in a for a in dash["alerts"])
+    assert len(dash["routing_breakdown"]) >= 2
+
 
 

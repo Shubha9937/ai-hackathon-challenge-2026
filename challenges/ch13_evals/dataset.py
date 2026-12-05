@@ -8,8 +8,13 @@ Draws representative tasks across:
 - Multi-Agent Audits (Ch12) — batch pricing mismatches, verifier FP checks, and full 500-order audit
 """
 
-from typing import List, Literal, Optional
+from pathlib import Path
+from typing import Any, Dict, List, Literal, Optional
+import json
 from pydantic import BaseModel, Field
+
+BASE_DIR = Path(__file__).resolve().parent.parent.parent
+DEFAULT_FEEDBACK_DATASET_PATH = BASE_DIR / "eval_store" / "feedback_eval_cases.jsonl"
 
 
 CategoryType = Literal[
@@ -172,6 +177,54 @@ def build_eval_dataset_55() -> List[EvalTask]:
 
     assert len(tasks) == 55, f"Expected 55 tasks, got {len(tasks)}"
     return tasks
+
+
+def append_feedback_eval_case(
+    case: Dict[str, Any],
+    dataset_path: Optional[Path] = None,
+) -> EvalTask:
+    """Persist a production user-feedback case as a Challenge 13 EvalTask in JSONL."""
+    target = Path(dataset_path or DEFAULT_FEEDBACK_DATASET_PATH)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    task = EvalTask(
+        task_id=str(case.get("task_id") or "fb_unknown"),
+        category="policy_qa",
+        prompt=str(case.get("prompt") or ""),
+        expected_outcome=str(case.get("expected_outcome") or "needs_improvement"),
+        expected_substrings=[str(s) for s in case.get("expected_substrings", []) if str(s)],
+        context_data={
+            "source": "production_feedback",
+            "tenant_id": str(case.get("tenant_id", "")),
+            "rating": int(case.get("rating", 1)),
+            "comment": str(case.get("comment", "")),
+        },
+    )
+    existing_ids = {t.task_id for t in load_feedback_eval_cases(target)}
+    if task.task_id not in existing_ids:
+        with target.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(task.model_dump(), ensure_ascii=False) + "\n")
+    return task
+
+
+def load_feedback_eval_cases(dataset_path: Optional[Path] = None) -> List[EvalTask]:
+    """Load promoted production user-feedback cases stored for Challenge 13 evals."""
+    target = Path(dataset_path or DEFAULT_FEEDBACK_DATASET_PATH)
+    if not target.exists():
+        return []
+    tasks: List[EvalTask] = []
+    for line in target.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            tasks.append(EvalTask(**json.loads(line)))
+        except Exception:
+            continue
+    return tasks
+
+
+def build_combined_eval_dataset(feedback_path: Optional[Path] = None) -> List[EvalTask]:
+    """Return the 55 core eval tasks plus any promoted production user-feedback cases."""
+    return build_eval_dataset_55() + load_feedback_eval_cases(feedback_path)
 
 
 # 20 Human-Labeled Calibration Samples for LLM-as-Judge Agreement & Cohen's Kappa

@@ -126,6 +126,7 @@ def create_meridian_mcp_server(
     enable_http_auth: bool = False,
     token_scopes: Optional[Dict[str, List[str]]] = None,
     server_url: str = "http://127.0.0.1:8765",
+    prod_store: Optional[Any] = None,
 ) -> MCPServer:
     """Create and configure the `meridian-ops` MCPServer instance."""
     active_registry = registry or AgentToolRegistry()
@@ -140,7 +141,10 @@ def create_meridian_mcp_server(
     }
 
     if enable_http_auth:
-        server_kwargs["token_verifier"] = MeridianTokenVerifier(token_scopes=token_scopes)
+        server_kwargs["token_verifier"] = MeridianTokenVerifier(
+            token_scopes=token_scopes,
+            prod_store=prod_store,
+        )
         server_kwargs["auth"] = AuthSettings(
             issuer_url=server_url,
             resource_server_url=server_url,
@@ -315,18 +319,62 @@ def create_meridian_mcp_server(
     return mcp
 
 
-def run_http_server(host: str = "127.0.0.1", port: int = 8765) -> None:
-    """Launch stateless Streamable HTTP MCP server with Bearer auth (2026-07-28 spec)."""
+def create_meridian_http_app(
+    host: str = "127.0.0.1",
+    port: int = 8765,
+    instance_id: Optional[str] = None,
+    token_scopes: Optional[Dict[str, List[str]]] = None,
+    prod_store: Optional[Any] = None,
+):
+    """Build Starlette HTTP MCP app exposing authenticated `/mcp` and liveness `/health`."""
+    from starlette.applications import Starlette
+    from starlette.middleware.base import BaseHTTPMiddleware
+    from starlette.requests import Request
+    from starlette.responses import JSONResponse
+    from starlette.routing import Mount, Route
+
+    resolved_instance = instance_id or os.getenv("MCP_INSTANCE_ID", f"mcp-{port}")
     mcp = create_meridian_mcp_server(
         enable_http_auth=True,
+        token_scopes=token_scopes,
         server_url=f"http://{host}:{port}",
+        prod_store=prod_store,
     )
-    app = mcp.streamable_http_app(
+    mcp_app = mcp.streamable_http_app(
         streamable_http_path="/mcp",
         json_response=True,
         stateless_http=True,
         host=host,
     )
+
+    async def _health(_request: Request) -> JSONResponse:
+        return JSONResponse({"status": "ok", "service": "meridian-ops-mcp", "instance_id": resolved_instance})
+
+    outer = Starlette(
+        routes=[
+            Route("/health", _health, methods=["GET"]),
+            Mount("/", app=mcp_app),
+        ],
+        lifespan=mcp_app.router.lifespan_context,
+    )
+
+    class _InstanceHeaderMiddleware(BaseHTTPMiddleware):
+        async def dispatch(self, request: Request, call_next):
+            resp = await call_next(request)
+            resp.headers.setdefault("X-MCP-Instance", resolved_instance)
+            return resp
+
+    outer.add_middleware(_InstanceHeaderMiddleware)
+    return outer
+
+
+def run_http_server(
+    host: str = "127.0.0.1",
+    port: int = 8765,
+    instance_id: Optional[str] = None,
+) -> None:
+    """Launch stateless Streamable HTTP MCP server with Bearer auth (2026-07-28 spec)."""
+    app = create_meridian_http_app(host=host, port=port, instance_id=instance_id)
     uvicorn.run(app, host=host, port=port, log_level="warning")
 
 
@@ -340,10 +388,11 @@ def main(args: Optional[list[str]] = None) -> int:
     )
     parser.add_argument("--host", default="127.0.0.1", help="HTTP bind host (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8765, help="HTTP bind port (default: 8765)")
+    parser.add_argument("--instance-id", default=None, help="Optional MCP instance identifier for load balancing")
     parsed = parser.parse_args(args)
 
     if parsed.transport == "http":
-        run_http_server(host=parsed.host, port=parsed.port)
+        run_http_server(host=parsed.host, port=parsed.port, instance_id=parsed.instance_id)
     else:
         mcp = create_meridian_mcp_server(enable_http_auth=False)
         mcp.run(transport="stdio")

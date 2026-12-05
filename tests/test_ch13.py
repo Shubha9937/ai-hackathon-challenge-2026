@@ -144,3 +144,38 @@ def test_error_analysis_tags_20_failed_traces_and_cli_ci_exit_code(tmp_path: Pat
     )
     assert proc.returncode == 1
     assert "FAIL (build blocked!)" in proc.stdout
+
+
+def test_feedback_dataset_integrates_into_eval_suite(tmp_path: Path):
+    from challenges.ch13_evals.dataset import (
+        append_feedback_eval_case,
+        build_combined_eval_dataset,
+        build_eval_dataset_55,
+        load_feedback_eval_cases,
+    )
+    from challenges.ch14_security.guardrails import redact_pii_and_secrets
+
+    fb_path = tmp_path / "feedback_cases.jsonl"
+    safe_prompt = redact_pii_and_secrets("Why did ORD-2026-1008 not ship yet? Secret sk-1234567890abcdef12345678")
+    task = append_feedback_eval_case(
+        {
+            "task_id": "feedback_001",
+            "prompt": safe_prompt,
+            "rating": 1,
+            "comment": "Agent promised refund policy doesn't allow",
+            "tenant_id": "tenant_a",
+        },
+        dataset_path=fb_path,
+    )
+    assert task.task_id == "feedback_001"
+    assert "sk-1234567890" not in task.prompt
+    assert task.context_data.get("source") == "production_feedback"
+
+    loaded = load_feedback_eval_cases(dataset_path=fb_path)
+    assert len(loaded) == 1
+
+    base = build_eval_dataset_55()
+    combined = build_combined_eval_dataset(feedback_path=fb_path)
+    assert len(combined) == len(base) + 1
+    assert any(t.task_id == task.task_id for t in combined)
+
