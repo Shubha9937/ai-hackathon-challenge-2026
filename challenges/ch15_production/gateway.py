@@ -9,8 +9,9 @@ Provides one unified gateway in front of multiple model providers (`gpt`, `claud
 
 from dataclasses import dataclass
 import hashlib
+import json
 import time
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Literal, Optional, Tuple
 
 from challenges.ch13_evals.otel_tracing import DEFAULT_TRACES_DIR
 from challenges.ch14_security.guardrails import (
@@ -21,6 +22,7 @@ from challenges.ch14_security.guardrails import (
     RedactedDeskTelemetry,
     SecurityViolationError,
 )
+from challenges.ch15_production.shared_state import SharedStateBackend
 from challenges.ch15_production.storage import ProductionStore, TenantPrincipal
 from models import get_client
 from models.base_client import (
@@ -41,6 +43,7 @@ class GatewayRequest:
     job_id: str = ""
     release_version: str = "v1.0.0"
     use_cache: bool = True
+    cache_scope: Literal["none", "user", "tenant"] = "user"
 
 
 @dataclass
@@ -69,16 +72,63 @@ class MeridianAIGateway:
         traces_dir: Optional[Any] = None,
         max_retries_per_provider: int = 1,
         backoff_seconds: float = 0.02,
+        shared_state: Optional[SharedStateBackend] = None,
+        cache_ttl_seconds: int = 300,
     ):
         self.store = store
         self.providers: Dict[str, BaseModelClient] = dict(providers or {})
-        self.rate_limiter = RateAndSpendLimiter(quota=rate_quota or RateLimitQuota(max_requests_per_minute=200, max_steps_per_session=50, max_spend_per_user_usd=10.0, max_spend_per_session_usd=5.0))
+        self.rate_quota = rate_quota or RateLimitQuota(
+            max_requests_per_minute=200,
+            max_steps_per_session=50,
+            max_spend_per_user_usd=10.0,
+            max_spend_per_session_usd=5.0,
+        )
+        self.rate_limiter = RateAndSpendLimiter(quota=self.rate_quota)
+        self.shared_state = shared_state or SharedStateBackend(sql_store=store)
+        self.cache_ttl_seconds = max(1, int(cache_ttl_seconds))
         self.input_guard = InputGuardrail()
         self.output_guard = OutputGuardrail()
         self.telemetry = RedactedDeskTelemetry(run_id="prod_gateway", traces_dir=traces_dir or DEFAULT_TRACES_DIR)
         self.max_retries_per_provider = max_retries_per_provider
         self.backoff_seconds = backoff_seconds
-        self._response_cache: Dict[str, Tuple[str, str, str]] = {}
+
+    @staticmethod
+    def _is_cacheable_request(req: GatewayRequest) -> bool:
+        """Avoid caching responses for explicit opt-out or sensitive/transactional audit tasks."""
+        if not req.use_cache or req.cache_scope == "none":
+            return False
+        return req.task_type not in {"audit", "refund_eval"}
+
+    @staticmethod
+    def _build_cache_key(req: GatewayRequest, route_tier: str, sanitized_prompt: str) -> str:
+        """Build a tenant-, user-, and permission-scoped SHA-256 response cache key."""
+        payload = {
+            "tenant_id": req.principal.tenant_id,
+            "user_id": req.principal.user_id if req.cache_scope == "user" else "",
+            "role": req.principal.role,
+            "permission_mode": req.principal.permission_mode,
+            "cache_scope": req.cache_scope,
+            "task_type": req.task_type,
+            "route_tier": route_tier,
+            "release_version": req.release_version,
+            "system_prompt": req.system_prompt,
+            "prompt": sanitized_prompt,
+        }
+        canonical = json.dumps(payload, sort_keys=True, ensure_ascii=False)
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _cache_entry_matches_principal(entry: Dict[str, Any], req: GatewayRequest) -> bool:
+        """Verify stored cache entry matches requesting tenant, role, and permission scope."""
+        if entry.get("tenant_id") != req.principal.tenant_id:
+            return False
+        if entry.get("role") != req.principal.role:
+            return False
+        if entry.get("permission_mode") != req.principal.permission_mode:
+            return False
+        if req.cache_scope == "user" and entry.get("user_id") != req.principal.user_id:
+            return False
+        return True
 
     def _get_provider(self, name: str) -> BaseModelClient:
         if name not in self.providers:
@@ -102,54 +152,64 @@ class MeridianAIGateway:
                 f"Blocked unsafe input ({', '.join(in_verdict.flagged_reasons)}).",
             )
 
-        # 2. Tenant budget & rate limit checks
+        # 2. Tenant budget & distributed rate limit checks
         current_tenant_spend = self.store.get_tenant_spend(req.principal.tenant_id)
         if current_tenant_spend >= req.principal.tenant_budget_usd:
             raise SecurityViolationError(
                 "TenantBudget",
                 f"Tenant '{req.principal.tenant_id}' reached budget cap ${req.principal.tenant_budget_usd:.2f}.",
             )
+        rate_bucket = f"user:{req.principal.tenant_id}:{req.principal.user_id}"
+        dist_req_count = self.shared_state.incr_rate_window(rate_bucket, window_seconds=60)
+        if dist_req_count > self.rate_quota.max_requests_per_minute:
+            raise SecurityViolationError(
+                "RateLimit",
+                f"Rate limit exceeded for tenant '{req.principal.tenant_id}' ({dist_req_count}/min).",
+            )
         self.rate_limiter.check_and_consume(req.principal.user_id, req.session_id, steps_increment=1, estimated_cost_usd=0.001)
 
         route_tier, provider_chain, max_tok = self.select_route(req.task_type)
-        cache_key = hashlib.sha256(
-            f"{route_tier}|{req.release_version}|{req.system_prompt}|{in_verdict.sanitized_text}".encode("utf-8")
-        ).hexdigest()
+        cacheable = self._is_cacheable_request(req)
+        cache_key = self._build_cache_key(req, route_tier, in_verdict.sanitized_text)
 
-        # 3. Gateway response cache check
-        if req.use_cache and cache_key in self._response_cache:
-            cached_text, prov, mod = self._response_cache[cache_key]
-            lat_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-            self.store.record_usage(
-                tenant_id=req.principal.tenant_id,
-                user_id=req.principal.user_id,
-                session_id=req.session_id,
-                job_id=req.job_id,
-                task_type=req.task_type,
-                provider=prov,
-                model=mod,
-                input_tokens=0,
-                output_tokens=0,
-                cached_tokens=max(1, len(in_verdict.sanitized_text) // 4),
-                cost_usd=0.0,
-                latency_ms=lat_ms,
-                success=True,
-                failover_used=False,
-                release_version=req.release_version,
-            )
-            return GatewayResponse(
-                content=cached_text,
-                provider=prov,
-                model=mod,
-                route_tier=route_tier,
-                failover_used=False,
-                cache_hit=True,
-                input_tokens=0,
-                output_tokens=0,
-                cached_tokens=max(1, len(in_verdict.sanitized_text) // 4),
-                cost_usd=0.0,
-                latency_ms=lat_ms,
-            )
+        # 3. Scoped shared gateway response cache check
+        if cacheable:
+            cached_entry = self.shared_state.get_json("gw_cache", cache_key)
+            if cached_entry and self._cache_entry_matches_principal(cached_entry, req):
+                cached_text = str(cached_entry["content"])
+                prov = str(cached_entry["provider"])
+                mod = str(cached_entry["model"])
+                lat_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                self.store.record_usage(
+                    tenant_id=req.principal.tenant_id,
+                    user_id=req.principal.user_id,
+                    session_id=req.session_id,
+                    job_id=req.job_id,
+                    task_type=req.task_type,
+                    provider=prov,
+                    model=mod,
+                    input_tokens=0,
+                    output_tokens=0,
+                    cached_tokens=max(1, len(in_verdict.sanitized_text) // 4),
+                    cost_usd=0.0,
+                    latency_ms=lat_ms,
+                    success=True,
+                    failover_used=False,
+                    release_version=req.release_version,
+                )
+                return GatewayResponse(
+                    content=cached_text,
+                    provider=prov,
+                    model=mod,
+                    route_tier=route_tier,
+                    failover_used=False,
+                    cache_hit=True,
+                    input_tokens=0,
+                    output_tokens=0,
+                    cached_tokens=max(1, len(in_verdict.sanitized_text) // 4),
+                    cost_usd=0.0,
+                    latency_ms=lat_ms,
+                )
 
         # 4. Call providers with retries & transparent automatic failover
         last_err: Optional[Exception] = None
@@ -211,8 +271,23 @@ class MeridianAIGateway:
             final_text = out_verdict.sanitized_text
             lat_ms = round((time.perf_counter() - t0) * 1000.0, 2)
 
-            if req.use_cache:
-                self._response_cache[cache_key] = (final_text, model_resp.provider, model_resp.model)
+            # Never cache outputs that triggered guardrails, required PII/secret redaction, or audit tasks
+            if cacheable and not out_verdict.flagged_reasons and final_text == model_resp.content and "[REDACTED_" not in final_text:
+                self.shared_state.set_json(
+                    "gw_cache",
+                    cache_key,
+                    {
+                        "content": final_text,
+                        "provider": model_resp.provider,
+                        "model": model_resp.model,
+                        "tenant_id": req.principal.tenant_id,
+                        "user_id": req.principal.user_id if req.cache_scope == "user" else "",
+                        "role": req.principal.role,
+                        "permission_mode": req.principal.permission_mode,
+                        "cache_scope": req.cache_scope,
+                    },
+                    ttl_seconds=self.cache_ttl_seconds,
+                )
 
             span.set_attribute("gen_ai.system", model_resp.provider)
             span.set_attribute("gen_ai.request.model", model_resp.model)

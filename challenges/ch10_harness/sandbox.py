@@ -1,16 +1,15 @@
-"""Isolated Code-Execution Sandbox for Challenge 10.
+"""Code-Execution Sandbox for Challenge 10.
 
-Runs agent-generated Python code with:
-- No network access by default (`allow_network=False`)
-- A single mounted/confined working directory (`workdir`)
-- Blocks access to user home directory, sensitive host paths (`/etc`, `/root`), and subprocesses
-- Prefers Docker (`--network none --read-only --cap-drop ALL -v <workdir>:/workspace`) when the
-  Docker daemon is reachable, with a hardened OS/Python runtime jail fallback when running without
-  Docker socket permissions.
+Runs untrusted generated Python code inside an OS-level container/sandbox boundary:
+- Prefers Docker (`--network none --read-only --cap-drop ALL --memory --cpus --pids-limit`)
+  or Linux bubblewrap (`bwrap --unshare-all --unshare-net`) when available.
+- FAILS CLOSED when no OS-level sandbox backend is reachable (`blocked_reason="no_os_sandbox_available"`).
+- A dev/test-only subprocess wrapper (`isolated_python_dev_only`) exists ONLY when explicitly opted in via
+  `allow_insecure_dev_fallback=True` for offline trusted unit tests; Python-level monkey-patching is NOT
+  equivalent to container or microVM isolation and is never enabled automatically.
 """
 
 from dataclasses import dataclass
-import json
 import os
 from pathlib import Path
 import shutil
@@ -18,7 +17,7 @@ import subprocess
 import sys
 from typing import Any, Dict, Literal, Optional
 
-SandboxBackend = Literal["auto", "docker", "isolated_python"]
+SandboxBackend = Literal["auto", "docker", "bwrap", "isolated_python", "isolated_python_dev_only"]
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 DEFAULT_WORKDIR_ROOT = BASE_DIR / "harness_store" / "workdirs"
@@ -35,6 +34,7 @@ class SandboxResult:
     stderr: str
     exit_code: int
     blocked_reason: str = ""
+    security_warning: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -45,6 +45,7 @@ class SandboxResult:
             "stderr": self.stderr,
             "exit_code": self.exit_code,
             "blocked_reason": self.blocked_reason,
+            "security_warning": self.security_warning,
         }
 
 
@@ -64,8 +65,24 @@ def is_docker_available() -> bool:
         return False
 
 
-# Hardened Python preamble executed in a fresh isolated subprocess (`python -I`).
-# It blocks networking, process spawning, ctypes, and filesystem access outside `WORKDIR`.
+def is_bwrap_available() -> bool:
+    """Return True if Linux bubblewrap (`bwrap`) binary is installed and usable."""
+    bwrap_bin = shutil.which("bwrap")
+    if not bwrap_bin:
+        return False
+    try:
+        proc = subprocess.run(
+            [bwrap_bin, "--ro-bind", "/", "/", "true"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+        )
+        return proc.returncode == 0
+    except Exception:
+        return False
+
+
+# Dev/test-only Python subprocess wrapper (NOT an OS security boundary).
 _ISOLATED_RUNNER_PREAMBLE = r'''
 import builtins
 import io
@@ -78,12 +95,14 @@ import sys
 WORKDIR = pathlib.Path(os.environ.pop("SANDBOX_WORKDIR")).resolve()
 ALLOW_NETWORK = os.environ.pop("SANDBOX_ALLOW_NETWORK", "0") == "1"
 MAX_CPU = int(os.environ.pop("SANDBOX_MAX_CPU", "10"))
+MAX_MEM_BYTES = int(os.environ.pop("SANDBOX_MAX_MEM_MB", "256")) * 1024 * 1024
 USER_CODE_B64 = os.environ.pop("SANDBOX_CODE_B64")
 
-# 1. OS resource caps
+# 1. OS resource caps (CPU, file size, virtual address space)
 try:
     resource.setrlimit(resource.RLIMIT_CPU, (MAX_CPU, MAX_CPU))
     resource.setrlimit(resource.RLIMIT_FSIZE, (10 * 1024 * 1024, 10 * 1024 * 1024))
+    resource.setrlimit(resource.RLIMIT_AS, (MAX_MEM_BYTES, MAX_MEM_BYTES))
 except Exception:
     pass
 
@@ -282,7 +301,7 @@ exec(compile(_code, "<sandbox>", "exec"), _ns, _ns)
 
 
 class CodeSandbox:
-    """Executes Python code isolated from host filesystem, secrets, and network."""
+    """Executes untrusted Python code inside an OS container/sandbox boundary and fails closed."""
 
     def __init__(
         self,
@@ -291,13 +310,21 @@ class CodeSandbox:
         backend: SandboxBackend = "auto",
         docker_image: str = "python:3.10-slim",
         timeout_seconds: int = 12,
+        memory_limit_mb: int = 256,
+        cpus: str = "1.0",
+        max_pids: int = 64,
+        allow_insecure_dev_fallback: bool = False,
     ):
         self.workdir = Path(workdir or (DEFAULT_WORKDIR_ROOT / "default")).resolve()
         self.workdir.mkdir(parents=True, exist_ok=True)
         self.allow_network = allow_network
         self.backend = backend
         self.docker_image = docker_image
-        self.timeout_seconds = timeout_seconds
+        self.timeout_seconds = max(1, int(timeout_seconds))
+        self.memory_limit_mb = max(64, int(memory_limit_mb))
+        self.cpus = str(cpus)
+        self.max_pids = max(1, int(max_pids))
+        self.allow_insecure_dev_fallback = bool(allow_insecure_dev_fallback)
 
     def stage_file(self, src_path: Path, dest_name: Optional[str] = None) -> Path:
         """Copy an allowed input dataset (e.g., catalog.csv) into the mounted workdir."""
@@ -309,19 +336,56 @@ class CodeSandbox:
         return target
 
     def resolve_backend(self) -> str:
+        """Resolve execution backend, failing closed ('none') if no OS sandbox is available."""
         if self.backend == "docker":
+            return "docker" if is_docker_available() else "none"
+        if self.backend == "bwrap":
+            return "bwrap" if is_bwrap_available() else "none"
+        if self.backend in {"isolated_python", "isolated_python_dev_only"}:
+            return "isolated_python_dev_only" if self.allow_insecure_dev_fallback else "none"
+        if is_docker_available():
             return "docker"
-        if self.backend == "isolated_python":
-            return "isolated_python"
-        return "docker" if is_docker_available() else "isolated_python"
+        if is_bwrap_available():
+            return "bwrap"
+        return "none"
 
     def run_python(self, code: str) -> SandboxResult:
         selected = self.resolve_backend()
         if selected == "docker":
             return self._run_docker(code)
-        return self._run_isolated_python(code)
+        if selected == "bwrap":
+            return self._run_bwrap(code)
+        if selected == "isolated_python_dev_only":
+            return self._run_isolated_python_dev_only(code)
 
-    def _run_docker(self, code: str) -> SandboxResult:
+        if self.backend in {"isolated_python", "isolated_python_dev_only"} and not self.allow_insecure_dev_fallback:
+            return SandboxResult(
+                ok=False,
+                backend_used="none",
+                workdir=str(self.workdir),
+                stdout="",
+                stderr=(
+                    "SecurityError: Python-level fallback is disabled because monkey-patching is not "
+                    "an OS security boundary. Use Docker/bubblewrap, or pass allow_insecure_dev_fallback=True "
+                    "for trusted offline dev/tests only."
+                ),
+                exit_code=126,
+                blocked_reason="insecure_fallback_disabled",
+            )
+        return SandboxResult(
+            ok=False,
+            backend_used="none",
+            workdir=str(self.workdir),
+            stdout="",
+            stderr=(
+                "SecurityError: Refusing to execute untrusted code — no OS-level container or "
+                "microVM/namespace sandbox (Docker daemon or bubblewrap) is available."
+            ),
+            exit_code=126,
+            blocked_reason="no_os_sandbox_available",
+        )
+
+    def _build_docker_cmd(self, code: str) -> list[str]:
         cmd = [
             "docker",
             "run",
@@ -334,11 +398,11 @@ class CodeSandbox:
             "--security-opt",
             "no-new-privileges",
             "--memory",
-            "256m",
+            f"{self.memory_limit_mb}m",
             "--cpus",
-            "1.0",
+            self.cpus,
             "--pids-limit",
-            "64",
+            str(self.max_pids),
             "-e",
             "HOME=/workspace",
             "-v",
@@ -349,7 +413,10 @@ class CodeSandbox:
         if not self.allow_network:
             cmd.extend(["--network", "none"])
         cmd.extend([self.docker_image, "python", "-I", "-u", "-c", code])
+        return cmd
 
+    def _run_docker(self, code: str) -> SandboxResult:
+        cmd = self._build_docker_cmd(code)
         try:
             proc = subprocess.run(
                 cmd,
@@ -376,7 +443,82 @@ class CodeSandbox:
                 blocked_reason="timeout",
             )
 
-    def _run_isolated_python(self, code: str) -> SandboxResult:
+    def _run_bwrap(self, code: str) -> SandboxResult:
+        import base64
+
+        bwrap_bin = shutil.which("bwrap") or "bwrap"
+        encoded = base64.b64encode(code.encode("utf-8")).decode("ascii")
+        runner = (
+            "import base64, os, resource; "
+            f"resource.setrlimit(resource.RLIMIT_CPU, ({self.timeout_seconds}, {self.timeout_seconds})); "
+            f"resource.setrlimit(resource.RLIMIT_AS, ({self.memory_limit_mb * 1024 * 1024}, {self.memory_limit_mb * 1024 * 1024})); "
+            "exec(compile(base64.b64decode(os.environ.pop('SANDBOX_CODE_B64')).decode('utf-8'), '<bwrap>', 'exec'), {'__name__': '__main__'})"
+        )
+        cmd = [
+            bwrap_bin,
+            "--unshare-user",
+            "--unshare-pid",
+            "--unshare-ipc",
+            "--unshare-uts",
+            "--die-with-parent",
+            "--ro-bind",
+            "/usr",
+            "/usr",
+            "--ro-bind",
+            "/lib",
+            "/lib",
+            "--ro-bind-try",
+            "/lib64",
+            "/lib64",
+            "--ro-bind",
+            "/bin",
+            "/bin",
+            "--proc",
+            "/proc",
+            "--dev",
+            "/dev",
+            "--tmpfs",
+            "/tmp",
+            "--bind",
+            str(self.workdir),
+            "/workspace",
+            "--chdir",
+            "/workspace",
+        ]
+        bwrap_python = "/usr/bin/python3" if Path("/usr/bin/python3").exists() else sys.executable
+        if not self.allow_network:
+            cmd.append("--unshare-net")
+        cmd.extend([bwrap_python, "-I", "-u", "-c", runner])
+
+        try:
+            proc = subprocess.run(
+                cmd,
+                env={"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/workspace", "SANDBOX_CODE_B64": encoded},
+                capture_output=True,
+                text=True,
+                timeout=self.timeout_seconds,
+            )
+            return SandboxResult(
+                ok=(proc.returncode == 0),
+                backend_used="bwrap",
+                workdir=str(self.workdir),
+                stdout=proc.stdout[:8000],
+                stderr=proc.stderr[:4000],
+                exit_code=proc.returncode,
+            )
+        except subprocess.TimeoutExpired:
+            return SandboxResult(
+                ok=False,
+                backend_used="bwrap",
+                workdir=str(self.workdir),
+                stdout="",
+                stderr=f"Sandbox execution timed out after {self.timeout_seconds}s.",
+                exit_code=124,
+                blocked_reason="timeout",
+            )
+
+    def _run_isolated_python_dev_only(self, code: str) -> SandboxResult:
+        """Dev/test-only subprocess wrapper (NOT equivalent to OS/container isolation)."""
         import base64
 
         encoded = base64.b64encode(code.encode("utf-8")).decode("ascii")
@@ -388,8 +530,13 @@ class CodeSandbox:
             "SANDBOX_WORKDIR": str(self.workdir),
             "SANDBOX_ALLOW_NETWORK": "1" if self.allow_network else "0",
             "SANDBOX_MAX_CPU": str(max(1, self.timeout_seconds)),
+            "SANDBOX_MAX_MEM_MB": str(self.memory_limit_mb),
             "SANDBOX_CODE_B64": encoded,
         }
+        warning = (
+            "DEV-ONLY Python wrapper active (`allow_insecure_dev_fallback=True`); "
+            "monkey-patching is NOT an OS/container security boundary."
+        )
         try:
             proc = subprocess.run(
                 [sys.executable, "-I", "-u", "-c", _ISOLATED_RUNNER_PREAMBLE],
@@ -404,20 +551,22 @@ class CodeSandbox:
                 blocked_reason = "sandbox_security_policy"
             return SandboxResult(
                 ok=(proc.returncode == 0),
-                backend_used="isolated_python",
+                backend_used="isolated_python_dev_only",
                 workdir=str(self.workdir),
                 stdout=proc.stdout[:8000],
                 stderr=proc.stderr[:4000],
                 exit_code=proc.returncode,
                 blocked_reason=blocked_reason,
+                security_warning=warning,
             )
         except subprocess.TimeoutExpired:
             return SandboxResult(
                 ok=False,
-                backend_used="isolated_python",
+                backend_used="isolated_python_dev_only",
                 workdir=str(self.workdir),
                 stdout="",
                 stderr=f"Sandbox execution timed out after {self.timeout_seconds}s.",
                 exit_code=124,
                 blocked_reason="timeout",
+                security_warning=warning,
             )

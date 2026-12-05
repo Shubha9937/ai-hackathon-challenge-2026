@@ -340,7 +340,11 @@ class EvalSuiteRunner:
                 outbox_dir=env.outbox_dir,
             ),
             memory_store=CustomerMemoryStore(customers_dir=env.memory_dir),
-            sandbox=CodeSandbox(workdir=env.workdir, backend="isolated_python"),
+            sandbox=CodeSandbox(
+                workdir=env.workdir,
+                backend="isolated_python_dev_only",
+                allow_insecure_dev_fallback=True,
+            ),
             orders_db_path=env.orders_db,
         )
         policy = PermissionPolicy(

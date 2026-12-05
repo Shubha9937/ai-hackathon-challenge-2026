@@ -383,6 +383,14 @@ def validate_high_risk_args(
                 "EgressControl",
                 f"Blocked outbound recipient '{to_addr}': {', '.join(rec_verdict.flagged_reasons)}",
             )
+        subject = str(arguments.get("subject", ""))
+        body = str(arguments.get("body", ""))
+        url_verdict = egress_ctrl.check_text_urls(f"{subject}\n{body}")
+        if not url_verdict.allowed:
+            raise SecurityViolationError(
+                "EgressControl",
+                f"Blocked unallowlisted outbound URL(s) in email draft: {', '.join(url_verdict.flagged_reasons)}",
+            )
 
 
 # -----------------------------------------------------------------------------

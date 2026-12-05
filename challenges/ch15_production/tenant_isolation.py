@@ -4,8 +4,10 @@ Ensures Tenant A can NEVER retrieve, list, or pollute Tenant B's customer memori
 Uses isolated per-tenant storage roots + strict tenant_id scoping + thread safety for 50+ concurrent sessions.
 """
 
+import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import re
 import threading
@@ -20,25 +22,50 @@ TOKEN_RE = re.compile(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*")
 
 
 def _safe_tenant_slug(tenant_id: str) -> str:
-    clean = re.sub(r"[^a-zA-Z0-9_-]+", "_", tenant_id.strip())
-    if not clean:
+    """Derive a collision-resistant filesystem directory identifier using SHA-256."""
+    raw = str(tenant_id or "").strip()
+    if not raw:
         raise ValueError("Invalid empty tenant_id.")
-    return clean
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    prefix = re.sub(r"[^a-zA-Z0-9_-]+", "_", raw)[:24].strip("_-") or "tenant"
+    return f"{prefix}_{digest}"
 
 
 class TenantIsolatedStores:
     """Manages isolated customer memory & document search indexes per tenant."""
 
-    def __init__(self, tenants_root: Optional[Path] = None):
-        self.tenants_root = Path(tenants_root or DEFAULT_TENANTS_DIR)
+    def __init__(self, tenants_root: Optional[Path] = None, shared_store: Optional[Any] = None):
+        env_root = os.getenv("DESK_TENANTS_ROOT", "").strip()
+        if tenants_root is not None:
+            resolved_root = Path(tenants_root)
+        elif env_root:
+            resolved_root = Path(env_root)
+        else:
+            shared_dir = os.getenv("DESK_SHARED_DATA_DIR", "").strip()
+            resolved_root = (Path(shared_dir) / "tenants") if shared_dir else DEFAULT_TENANTS_DIR
+        self.tenants_root = resolved_root
         self.tenants_root.mkdir(parents=True, exist_ok=True)
+        self.shared_store = shared_store
         self._lock = threading.Lock()
 
     def _tenant_dir(self, tenant_id: str) -> Path:
-        slug = _safe_tenant_slug(tenant_id)
+        raw = str(tenant_id or "").strip()
+        slug = _safe_tenant_slug(raw)
         tdir = self.tenants_root / slug
+        # Guard against directory traversal outside tenants_root
+        resolved_root = self.tenants_root.resolve()
+        resolved_tdir = tdir.resolve()
+        if resolved_tdir != resolved_root and not str(resolved_tdir).startswith(str(resolved_root) + os.sep):
+            raise ValueError("Tenant storage path escapes tenants_root.")
         (tdir / "customers").mkdir(parents=True, exist_ok=True)
         (tdir / "vectors").mkdir(parents=True, exist_ok=True)
+        meta_path = tdir / "tenant_meta.json"
+        if meta_path.exists():
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            if meta.get("tenant_id") != raw:
+                raise ValueError(f"Tenant partition mismatch for '{raw}'.")
+        else:
+            meta_path.write_text(json.dumps({"tenant_id": raw, "partition": slug}, indent=2), encoding="utf-8")
         return tdir
 
     # -------------------------------------------------------------------------
@@ -52,6 +79,8 @@ class TenantIsolatedStores:
     def write_tenant_memory(
         self, tenant_id: str, customer: str, key: str, value: str
     ) -> Dict[str, Any]:
+        if self.shared_store is not None and hasattr(self.shared_store, "write_tenant_memory"):
+            return self.shared_store.write_tenant_memory(tenant_id, customer, key, value)
         with self._lock:
             store = self.get_memory_store(tenant_id)
             res = store.write_memory(customer, key, value)
@@ -59,6 +88,8 @@ class TenantIsolatedStores:
             return res
 
     def read_tenant_memory(self, tenant_id: str, customer: str) -> Dict[str, Any]:
+        if self.shared_store is not None and hasattr(self.shared_store, "read_tenant_memory"):
+            return self.shared_store.read_tenant_memory(tenant_id, customer)
         with self._lock:
             store = self.get_memory_store(tenant_id)
             res = store.read_memory(customer)
@@ -75,6 +106,8 @@ class TenantIsolatedStores:
     def ingest_tenant_document(
         self, tenant_id: str, doc_id: str, text: str, metadata: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
+        if self.shared_store is not None and hasattr(self.shared_store, "ingest_tenant_document"):
+            return self.shared_store.ingest_tenant_document(tenant_id, doc_id, text, metadata)
         with self._lock:
             vf = self._vec_file(tenant_id)
             docs = json.loads(vf.read_text(encoding="utf-8")) if vf.exists() else []
@@ -95,11 +128,14 @@ class TenantIsolatedStores:
         self, tenant_id: str, query: str, top_k: int = 3
     ) -> List[Dict[str, Any]]:
         """Query strictly inside `tenant_id`'s partitioned document store."""
-        with self._lock:
-            vf = self._vec_file(tenant_id)
-            if not vf.exists():
-                return []
-            docs = json.loads(vf.read_text(encoding="utf-8"))
+        if self.shared_store is not None and hasattr(self.shared_store, "list_tenant_documents"):
+            docs = self.shared_store.list_tenant_documents(tenant_id)
+        else:
+            with self._lock:
+                vf = self._vec_file(tenant_id)
+                if not vf.exists():
+                    return []
+                docs = json.loads(vf.read_text(encoding="utf-8"))
 
         q_tokens = {t.lower() for t in TOKEN_RE.findall(query)}
         scored: List[tuple[float, Dict[str, Any]]] = []

@@ -13,6 +13,7 @@ Transports:
 """
 
 import argparse
+import hmac
 import json
 import logging
 import os
@@ -47,27 +48,62 @@ DEFAULT_WRITE_TOKEN = "meridian-write-token"
 
 
 class MeridianTokenVerifier(TokenVerifier):
-    """Bearer token verifier enforcing read and write scopes for HTTP transport."""
+    """Bearer token verifier enforcing read and write scopes for HTTP transport.
 
-    def __init__(self, token_scopes: Optional[Dict[str, List[str]]] = None):
+    Supports both static MCP tokens and Challenge 15 `ProductionStore` principals
+    (propagating OIDC/API tenant identity and permission scopes into MCP tools).
+    """
+
+    def __init__(
+        self,
+        token_scopes: Optional[Dict[str, List[str]]] = None,
+        prod_store: Optional[Any] = None,
+    ):
+        self.prod_store = prod_store
         if token_scopes is not None:
             self.token_scopes = token_scopes
         else:
-            read_tok = os.getenv("MCP_READ_TOKEN", DEFAULT_READ_TOKEN)
-            write_tok = os.getenv("MCP_WRITE_TOKEN", DEFAULT_WRITE_TOKEN)
-            self.token_scopes = {
-                read_tok: ["read"],
-                write_tok: ["read", "write"],
-            }
+            prod_mode = (
+                os.getenv("DESK_PRODUCTION_MODE", "").strip() == "1"
+                or os.getenv("DESK_ENV", "").strip().lower() == "production"
+            )
+            read_tok = os.getenv("MCP_READ_TOKEN", "").strip()
+            write_tok = os.getenv("MCP_WRITE_TOKEN", "").strip()
+            if prod_mode:
+                if not read_tok and not write_tok and prod_store is None:
+                    raise RuntimeError(
+                        "MCP_READ_TOKEN/MCP_WRITE_TOKEN or prod_store must be configured when production mode is active."
+                    )
+                self.token_scopes = {}
+                if read_tok:
+                    self.token_scopes[read_tok] = ["read"]
+                if write_tok:
+                    self.token_scopes[write_tok] = ["read", "write"]
+            else:
+                self.token_scopes = {
+                    read_tok or DEFAULT_READ_TOKEN: ["read"],
+                    write_tok or DEFAULT_WRITE_TOKEN: ["read", "write"],
+                }
 
     async def verify_token(self, token: str) -> Optional[AccessToken]:
-        scopes = self.token_scopes.get(token)
-        if not scopes:
+        if self.prod_store is not None:
+            principal = self.prod_store.authenticate(token)
+            if principal is not None:
+                return AccessToken(
+                    token=token,
+                    client_id=f"{principal.tenant_id}:{principal.user_id}",
+                    scopes=principal.mcp_scopes(),
+                )
+        matched_scopes: Optional[List[str]] = None
+        for known_tok, scopes in self.token_scopes.items():
+            if hmac.compare_digest(token, known_tok):
+                matched_scopes = list(scopes)
+        if not matched_scopes:
             return None
         return AccessToken(
             token=token,
             client_id="meridian-client",
-            scopes=list(scopes),
+            scopes=matched_scopes,
         )
 
 

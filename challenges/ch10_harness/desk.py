@@ -115,7 +115,8 @@ def main() -> int:
             "network_blocked": sb.run_python("import urllib.request; print(urllib.request.urlopen('https://example.com').status)"),
         }
         for label, res in checks.items():
-            print(f"[{label}] ok={res.ok} exit={res.exit_code} stderr={res.stderr.strip().splitlines()[-1] if res.stderr.strip() else ''} stdout={res.stdout.strip()}")
+            last_err = res.stderr.strip().splitlines()[-1] if res.stderr.strip() else ""
+            print(f"[{label}] ok={res.ok} exit={res.exit_code} blocked={res.blocked_reason} stderr={last_err} stdout={res.stdout.strip()}")
         return 0
 
     # args.command == "run"

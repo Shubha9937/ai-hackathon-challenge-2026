@@ -56,6 +56,9 @@ class MultiAgentAuditConfig:
 @dataclass
 class MultiAgentAuditResult:
     run_id: str
+    execution_mode: str
+    model_used: str
+    model_calls: int
     a2a_agent_card: Dict[str, Any]
     batches_planned: int
     batches_succeeded: int
@@ -76,6 +79,9 @@ class MultiAgentAuditResult:
 
 @dataclass
 class SingleAgentBaselineResult:
+    execution_mode: str
+    model_used: str
+    model_calls: int
     orders_scanned: int
     mismatches_found: List[PricingMismatchFinding]
     policy_violations_found: int
@@ -187,6 +193,8 @@ def run_multi_agent_audit(
             AgentUsageStats(
                 agent_name="orchestrator",
                 role="orchestrator",
+                model_used=orch_resp.model,
+                model_calls=1,
                 input_tokens=orch_resp.usage.input_tokens,
                 output_tokens=orch_resp.usage.output_tokens,
                 total_tokens=orch_resp.usage.total_tokens,
@@ -315,13 +323,22 @@ def run_multi_agent_audit(
     tot_out = sum(int(u.get("output_tokens", 0)) for u in worker_usages)
     tot_tok = sum(int(u.get("total_tokens", 0)) for u in worker_usages)
     tot_cost = round(sum(float(u.get("cost_usd", 0.0)) for u in worker_usages), 6)
+    tot_calls = sum(int(u.get("model_calls", 0)) for u in worker_usages)
+    models_seen = sorted({str(u.get("model_used")) for u in worker_usages if u.get("model_calls", 0) > 0 and u.get("model_used")})
+    model_used = ", ".join(models_seen) if models_seen else "none (deterministic)"
+    exec_mode = "live_llm" if (cfg.use_llm and tot_calls > 0) else "deterministic_offline"
 
     key_eval = evaluate_against_planted_key(all_pricing_findings, cfg.mismatch_key_path)
     blackboard.write_manifest(
         {
+            "execution_mode": exec_mode,
+            "model_used": model_used,
+            "model_calls": tot_calls,
             "batches_planned": len(batches),
             "batches_succeeded": len(pricing_reports),
             "partial_failures": partial_failures,
+            "verified_mismatches": verifier_rep.confirmed_count,
+            "verifier_false_positives": verifier_rep.false_positives,
             "key_evaluation": key_eval,
             "total_tokens": tot_tok,
             "total_cost_usd": tot_cost,
@@ -331,6 +348,9 @@ def run_multi_agent_audit(
 
     return MultiAgentAuditResult(
         run_id=run_id,
+        execution_mode=exec_mode,
+        model_used=model_used,
+        model_calls=tot_calls,
         a2a_agent_card=agent_card,
         batches_planned=len(batches),
         batches_succeeded=len(pricing_reports),
@@ -371,6 +391,8 @@ def run_single_agent_audit(
     tot_out = 0
     tot_tok = 0
     tot_cost = 0.0
+    model_calls = 0
+    models_seen = set()
     summary_text = f"Single-agent sequential scan checked {len(orders)} orders and found {len(mismatches)} pricing mismatches."
 
     # Scan batches sequentially in a single growing context window (mirroring Ch11 Break-It)
@@ -431,6 +453,9 @@ def run_single_agent_audit(
                 system="You are Desk performing a serial single-context audit across all batches.",
                 max_tokens=60,
             )
+            model_calls += 1
+            if b_resp.model:
+                models_seen.add(b_resp.model)
             tot_in += b_resp.usage.input_tokens
             tot_out += b_resp.usage.output_tokens
             tot_tok += b_resp.usage.total_tokens
@@ -452,6 +477,9 @@ def run_single_agent_audit(
             system="You are Desk performing a serial single-context audit across all batches.",
             max_tokens=160,
         )
+        model_calls += 1
+        if resp.model:
+            models_seen.add(resp.model)
         tot_in += resp.usage.input_tokens
         tot_out += resp.usage.output_tokens
         tot_tok += resp.usage.total_tokens
@@ -460,7 +488,12 @@ def run_single_agent_audit(
 
     wall = round(time.perf_counter() - t0, 3)
     key_eval = evaluate_against_planted_key(mismatches, cfg.mismatch_key_path)
+    exec_mode = "live_llm" if (cfg.use_llm and model_calls > 0) else "deterministic_offline"
+    model_used = ", ".join(sorted(models_seen)) if models_seen else "none (deterministic)"
     return SingleAgentBaselineResult(
+        execution_mode=exec_mode,
+        model_used=model_used,
+        model_calls=model_calls,
         orders_scanned=len(orders),
         mismatches_found=mismatches,
         policy_violations_found=policy_violations,
@@ -478,24 +511,36 @@ def format_comparison_table(
     single: SingleAgentBaselineResult,
     multi: MultiAgentAuditResult,
 ) -> str:
-    """Format honest wall-clock speedup and token-cost multiple comparison."""
+    """Format honest wall-clock speedup, mode transparency, model calls, and cost comparison."""
     speedup = single.wall_clock_seconds / max(0.001, multi.wall_clock_seconds)
     token_mult = (
         multi.total_tokens / max(1, single.total_tokens)
         if single.total_tokens > 0
-        else (len(multi.worker_usages) * 1.0)
+        else 0.0
     )
     cost_mult = (
         multi.total_cost_usd / max(1e-6, single.total_cost_usd)
         if single.total_cost_usd > 0
-        else token_mult
+        else 0.0
     )
-    lines = [
-        "| Metric (500-Order Audit) | Single-Agent Baseline | Multi-Agent (Parallel + A2A + Verifier) | Delta / Multiple |",
-        "| :--- | :--- | :--- | :--- |",
-        f"| **Planted Mismatches Found** | {single.key_evaluation['matched']} / {single.key_evaluation['planted_total']} | {multi.key_evaluation['matched']} / {multi.key_evaluation['planted_total']} (Verifier: {multi.verifier_report.confirmed_count} confirmed, {multi.verifier_report.false_positives} FP) | Parity / Verified |",
-        f"| **Wall-Clock Time (s)** | {single.wall_clock_seconds:.3f}s | {multi.wall_clock_seconds:.3f}s | **{speedup:.2f}x faster** |",
-        f"| **Total Tokens** | {single.total_tokens:,} | {multi.total_tokens:,} | **{token_mult:.2f}x tokens** |",
-        f"| **Estimated Cost (USD)** | ${single.total_cost_usd:.6f} | ${multi.total_cost_usd:.6f} | **{cost_mult:.2f}x cost** |",
-    ]
+    lines = []
+    if single.model_calls == 0 or multi.model_calls == 0:
+        lines.append(
+            "NOTE: Benchmark ran in deterministic_offline mode (0 actual LLM calls). "
+            "Pass use_llm=True (omit --offline) to measure real LLM latency, tokens, and USD cost."
+        )
+    lines.extend(
+        [
+            "| Metric (500-Order Audit) | Single-Agent Baseline | Multi-Agent (Parallel + A2A + Verifier) | Delta / Multiple |",
+            "| :--- | :--- | :--- | :--- |",
+            f"| **Execution Mode** | `{single.execution_mode}` | `{multi.execution_mode}` | Mode transparency |",
+            f"| **Model Used** | `{single.model_used}` | `{multi.model_used}` | Explicit attribution |",
+            f"| **Actual Model Calls** | {single.model_calls} | {multi.model_calls} | +{multi.model_calls - single.model_calls} calls |",
+            f"| **Planted Mismatches Found** | {single.key_evaluation['matched']} / {single.key_evaluation['planted_total']} | {multi.key_evaluation['matched']} / {multi.key_evaluation['planted_total']} | Parity |",
+            f"| **Verified Mismatches (Verifier)** | n/a | {multi.verifier_report.confirmed_count} confirmed ({multi.verifier_report.false_positives} FP) | Independent DB+CSV check |",
+            f"| **Wall-Clock Time (s)** | {single.wall_clock_seconds:.3f}s | {multi.wall_clock_seconds:.3f}s | **{speedup:.2f}x faster** |",
+            f"| **Total Tokens (in / out)** | {single.total_tokens:,} ({single.total_input_tokens:,} / {single.total_output_tokens:,}) | {multi.total_tokens:,} ({multi.total_input_tokens:,} / {multi.total_output_tokens:,}) | **{token_mult:.2f}x tokens** |",
+            f"| **Estimated Cost (USD)** | ${single.total_cost_usd:.6f} | ${multi.total_cost_usd:.6f} | **{cost_mult:.2f}x cost** |",
+        ]
+    )
     return "\n".join(lines)

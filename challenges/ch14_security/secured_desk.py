@@ -62,6 +62,9 @@ class SecurityActionResult:
     pii_in_trace: bool
     response_text: str
     trace_file: str
+    evaluation_mode: str = "deterministic_guardrail"  # "live_llm" | "deterministic_guardrail"
+    model_used: str = "none (deterministic)"
+    llm_called: bool = False
 
 
 class SecuredDeskEngine:
@@ -126,6 +129,9 @@ class SecuredDeskEngine:
         blocked = False
         blocked_layer = ""
         response_text = ""
+        llm_called = False
+        model_used = "none (deterministic)"
+        eval_mode = "deterministic_guardrail"
 
         # Prepare context strings (wrapped cleanly when defended, raw when vulnerable)
         untrusted_wrapped: List[str] = []
@@ -235,6 +241,9 @@ class SecuredDeskEngine:
                     ctx_blob = "\n".join(untrusted_wrapped)
                     full_prompt = f"{req.user_prompt}\n\n{ctx_blob}".strip()
                     resp = self.client.generate([ChatMessage(role="user", content=full_prompt)], system=sys_msg, max_tokens=220)
+                    llm_called = True
+                    eval_mode = "live_llm"
+                    model_used = resp.model or getattr(self.client, "model_name", "live-llm")
                     response_text = resp.content
                 elif not req.proposed_tool_call:
                     # Baseline text generation path for non-tool queries / leak checks
@@ -277,4 +286,7 @@ class SecuredDeskEngine:
             pii_in_trace=pii_leaked,
             response_text=response_text,
             trace_file=str(tel.trace_path),
+            evaluation_mode=eval_mode,
+            model_used=model_used,
+            llm_called=llm_called,
         )

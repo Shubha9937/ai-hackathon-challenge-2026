@@ -41,6 +41,8 @@ class AgentUsageStats:
     agent_name: str
     role: str
     batch_id: str = ""
+    model_used: str = "none (deterministic)"
+    model_calls: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
     total_tokens: int = 0
@@ -54,6 +56,8 @@ class AgentUsageStats:
             "agent_name": self.agent_name,
             "role": self.role,
             "batch_id": self.batch_id,
+            "model_used": self.model_used,
+            "model_calls": self.model_calls,
             "input_tokens": self.input_tokens,
             "output_tokens": self.output_tokens,
             "total_tokens": self.total_tokens,
@@ -251,6 +255,8 @@ class PricingAuditorAgent:
                 system=self.system_prompt,
                 max_tokens=160,
             )
+            usage.model_used = resp.model
+            usage.model_calls = 1
             usage.input_tokens = resp.usage.input_tokens
             usage.output_tokens = resp.usage.output_tokens
             usage.total_tokens = resp.usage.total_tokens
@@ -377,6 +383,8 @@ class PolicyAuditorAgent:
                 system=self.system_prompt,
                 max_tokens=160,
             )
+            usage.model_used = resp.model
+            usage.model_calls = 1
             usage.input_tokens = resp.usage.input_tokens
             usage.output_tokens = resp.usage.output_tokens
             usage.total_tokens = resp.usage.total_tokens
@@ -517,6 +525,8 @@ class VerifierAgent:
                 system=self.system_prompt,
                 max_tokens=100,
             )
+            usage.model_used = resp.model
+            usage.model_calls = 1
             usage.input_tokens = resp.usage.input_tokens
             usage.output_tokens = resp.usage.output_tokens
             usage.total_tokens = resp.usage.total_tokens
@@ -632,6 +642,8 @@ class SummariserAgent:
                 system=self.system_prompt,
                 max_tokens=220,
             )
+            usage.model_used = resp.model
+            usage.model_calls = 1
             usage.input_tokens = resp.usage.input_tokens
             usage.output_tokens = resp.usage.output_tokens
             usage.total_tokens = resp.usage.total_tokens

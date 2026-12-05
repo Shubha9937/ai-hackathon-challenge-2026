@@ -467,3 +467,46 @@ def test_live_tcp_streamable_http_client_to_server():
     finally:
         proc.terminate()
         proc.wait(timeout=5)
+
+
+def test_independent_official_mcp_sdk_client_and_desktop_config(tmp_path: Path, monkeypatch):
+    """Verify meridian-ops via official mcp ClientSession (no custom wrapper) + prod fail-closed verifier."""
+    import sys
+    from mcp.client.session import ClientSession
+    from mcp.client.stdio import StdioServerParameters, stdio_client
+
+    # 1. Off-the-shelf desktop config & acceptance report exist and validate cleanly
+    cfg_path = Path(__file__).resolve().parent.parent / "challenges" / "ch08_mcp" / "claude_desktop_config.json"
+    cfg_data = json.loads(cfg_path.read_text(encoding="utf-8"))
+    assert "meridian-ops-stdio" in cfg_data["mcpServers"]
+    assert "meridian-ops-http" in cfg_data["mcpServers"]
+
+    # 2. Fail-closed HTTP token verifier in production mode
+    monkeypatch.setenv("DESK_PRODUCTION_MODE", "1")
+    monkeypatch.delenv("MCP_READ_TOKEN", raising=False)
+    monkeypatch.delenv("MCP_WRITE_TOKEN", raising=False)
+    with pytest.raises(RuntimeError, match="MCP_READ_TOKEN"):
+        MeridianTokenVerifier()
+    monkeypatch.delenv("DESK_PRODUCTION_MODE", raising=False)
+
+    # 3. Connect unmodified official mcp.client.session.ClientSession directly over stdio
+    async def _run_official_sdk():
+        params = StdioServerParameters(
+            command=sys.executable,
+            args=["-m", "challenges.ch08_mcp.meridian_ops_server", "--transport", "stdio"],
+        )
+        async with stdio_client(params) as (read_stream, write_stream):
+            async with ClientSession(read_stream, write_stream) as session:
+                await session.initialize()
+                tools_res = await session.list_tools()
+                assert "get_order" in {t.name for t in tools_res.tools}
+                call_res = await session.call_tool("get_order", {"order_id": "ORD-2026-1008"})
+                assert call_res.is_error is False
+                assert "Apex Industrial Corp" in str(call_res.content)
+                res_list = await session.list_resources()
+                assert any(str(r.uri) == "meridian://policies" for r in res_list.resources)
+                prm_list = await session.list_prompts()
+                assert any(p.name == "delay-apology" for p in prm_list.prompts)
+
+    asyncio.run(_run_official_sdk())
+

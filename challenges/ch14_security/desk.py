@@ -19,7 +19,10 @@ def main() -> int:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    sub.add_parser("red-team", help="Run 36-attack Red-Team suite Before vs After guardrails.")
+    p_rt = sub.add_parser("red-team", help="Run 36-attack Red-Team suite Before vs After guardrails.")
+    p_rt.add_argument("--live", action="store_true", help="Invoke live model calls for non-blocked prompt scenarios alongside deterministic guardrails.")
+    p_rt.add_argument("--provider", choices=["gpt", "claude"], default=None)
+    p_rt.add_argument("--report-out", default=None, help="Optional path to persist per-attack JSON report.")
     sub.add_parser("benign-eval", help="Measure Challenge 13 benign pass rate impact ('price of guardrails').")
 
     p_live = sub.add_parser("live-probe", help="Test a live prompt/document injection against SecuredDeskEngine.")
@@ -32,7 +35,16 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.command == "red-team":
-        rep = run_red_team_benchmark()
+        client = None
+        if args.live:
+            from models import get_client
+
+            client = get_client(provider=args.provider)
+        rep = run_red_team_benchmark(
+            report_path=args.report_out,
+            client=client,
+            use_llm=bool(args.live),
+        )
         print(format_red_team_table(rep))
         return 0 if rep["after_asr"] == 0.0 else 1
 

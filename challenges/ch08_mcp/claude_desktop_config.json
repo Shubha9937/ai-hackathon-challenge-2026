@@ -1,0 +1,23 @@
+{
+  "mcpServers": {
+    "meridian-ops-stdio": {
+      "command": "/home/sp/ai-hackathon-2026/venv/bin/python",
+      "args": [
+        "-m",
+        "challenges.ch08_mcp.meridian_ops_server",
+        "--transport",
+        "stdio"
+      ],
+      "env": {
+        "PYTHONPATH": "/home/sp/ai-hackathon-2026"
+      }
+    },
+    "meridian-ops-http": {
+      "type": "streamableHttp",
+      "url": "http://127.0.0.1:8765/mcp",
+      "headers": {
+        "Authorization": "Bearer ${MCP_WRITE_TOKEN}"
+      }
+    }
+  }
+}

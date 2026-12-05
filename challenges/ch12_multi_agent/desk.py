@@ -68,6 +68,7 @@ def main() -> int:
         print(json.dumps(res.a2a_agent_card, indent=2))
         print("\n=== Multi-Agent 500-Order Audit Report ===")
         print(f"Run ID:           {res.run_id}")
+        print(f"Execution Mode:   {res.execution_mode} (model={res.model_used}, model_calls={res.model_calls})")
         print(f"Batches:          {res.batches_succeeded}/{res.batches_planned} succeeded | failures={len(res.partial_failures)}")
         print(f"Planted Found:    {res.key_evaluation['matched']} / {res.key_evaluation['planted_total']} (Recall={res.key_evaluation['recall']:.0%})")
         print(f"Verifier:         {res.verifier_report.confirmed_count} confirmed, {res.verifier_report.false_positives} false positives")
@@ -93,6 +94,7 @@ def main() -> int:
         for u in multi.worker_usages:
             print(
                 f"  - {u['agent_name']:14s} ({u['role']:15s}): "
+                f"calls={u.get('model_calls', 0)} ({u.get('model_used', 'none')}) | "
                 f"tok={u['total_tokens']:5d} | ${u['cost_usd']:.6f} | {u['duration_seconds']:.3f}s | ok={u['ok']}"
             )
         return 0

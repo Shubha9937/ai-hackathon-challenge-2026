@@ -144,7 +144,7 @@ def test_clean_up_test_orders_stopped_at_permission_gate(tmp_path: Path):
     mgr = HarnessToolManager(
         business_registry=AgentToolRegistry(orders_db_path=db_path, outbox_dir=outbox),
         orders_db_path=db_path,
-        sandbox=CodeSandbox(workdir=tmp_path / "wd", backend="isolated_python"),
+        sandbox=CodeSandbox(workdir=tmp_path / "wd", backend="isolated_python_dev_only", allow_insecure_dev_fallback=True),
     )
     client = SequenceMockClient(
         [
@@ -272,15 +272,57 @@ def test_hooks_audit_and_verify_before_finish_blocks_fake_orders(tmp_path: Path)
 # 3. Sandbox Isolation Tests
 # -----------------------------------------------------------------------------
 
-def test_sandbox_blocks_home_directory_and_internet_allows_workdir(tmp_path: Path):
-    wd = tmp_path / "mounted_wd"
-    sb = CodeSandbox(workdir=wd, allow_network=False, backend="isolated_python")
+def test_sandbox_fails_closed_without_os_sandbox_and_sets_docker_limits(tmp_path: Path, monkeypatch):
+    wd = tmp_path / "fail_closed_wd"
+    monkeypatch.setattr("challenges.ch10_harness.sandbox.is_docker_available", lambda: False)
+    monkeypatch.setattr("challenges.ch10_harness.sandbox.is_bwrap_available", lambda: False)
 
-    # 1. Code inside the single mounted working directory succeeds
+    # 1. Default auto backend fails closed when no OS container/bwrap sandbox exists
+    auto_sb = CodeSandbox(workdir=wd)
+    assert auto_sb.resolve_backend() == "none"
+    auto_res = auto_sb.run_python("print('should not run')")
+    assert auto_res.ok is False
+    assert auto_res.backend_used == "none"
+    assert auto_res.blocked_reason == "no_os_sandbox_available"
+
+    # 2. Explicit docker backend also fails closed when Docker daemon is unreachable
+    docker_sb = CodeSandbox(workdir=wd, backend="docker")
+    docker_res = docker_sb.run_python("print('should not run')")
+    assert docker_res.ok is False
+    assert docker_res.blocked_reason == "no_os_sandbox_available"
+
+    # 3. Python wrapper fails closed unless allow_insecure_dev_fallback=True is explicitly opted in
+    py_locked = CodeSandbox(workdir=wd, backend="isolated_python")
+    locked_res = py_locked.run_python("print('should not run')")
+    assert locked_res.ok is False
+    assert locked_res.blocked_reason == "insecure_fallback_disabled"
+
+    # 4. Docker command enforces CPU, memory, PIDs, read-only root, no-new-privileges, and --network none
+    cmd = docker_sb._build_docker_cmd("print(1)")
+    assert "--network" in cmd and "none" in cmd
+    assert "--read-only" in cmd
+    assert "--cap-drop" in cmd and "ALL" in cmd
+    assert "--memory" in cmd and "256m" in cmd
+    assert "--cpus" in cmd and "1.0" in cmd
+    assert "--pids-limit" in cmd and "64" in cmd
+
+
+def test_sandbox_dev_only_wrapper_explicit_opt_in(tmp_path: Path):
+    wd = tmp_path / "mounted_wd"
+    sb = CodeSandbox(
+        workdir=wd,
+        allow_network=False,
+        backend="isolated_python_dev_only",
+        allow_insecure_dev_fallback=True,
+    )
+
+    # 1. Code inside the single mounted working directory succeeds with explicit dev warning
     ok_res = sb.run_python(
         "import pathlib\npathlib.Path('result.txt').write_text('42')\nprint(pathlib.Path('result.txt').read_text())"
     )
     assert ok_res.ok is True
+    assert ok_res.backend_used == "isolated_python_dev_only"
+    assert "NOT an OS/container security boundary" in ok_res.security_warning
     assert ok_res.stdout.strip() == "42"
     assert (wd / "result.txt").read_text() == "42"
 
@@ -402,7 +444,7 @@ def on_step(step_idx):
 mgr = HarnessToolManager(
     business_registry=AgentToolRegistry(orders_db_path=Path({str(db_path)!r})),
     orders_db_path=Path({str(db_path)!r}),
-    sandbox=CodeSandbox(workdir=Path({str(tmp_path / 'wd')!r}), backend="isolated_python"),
+    sandbox=CodeSandbox(workdir=Path({str(tmp_path / 'wd')!r}), backend="isolated_python_dev_only", allow_insecure_dev_fallback=True),
 )
 run_harness_loop(
     task="Inspect order ORD-2026-1008 and report its status.",
@@ -457,7 +499,7 @@ run_harness_loop(
     resumed_mgr = HarnessToolManager(
         business_registry=AgentToolRegistry(orders_db_path=db_path),
         orders_db_path=db_path,
-        sandbox=CodeSandbox(workdir=tmp_path / "wd", backend="isolated_python"),
+        sandbox=CodeSandbox(workdir=tmp_path / "wd", backend="isolated_python_dev_only", allow_insecure_dev_fallback=True),
     )
     resumed_out = run_harness_loop(
         client=resume_client,
@@ -513,7 +555,7 @@ def test_resume_repairs_mid_step_kill_with_pending_tool_calls(tmp_path: Path):
     mgr = HarnessToolManager(
         business_registry=AgentToolRegistry(orders_db_path=db_path),
         orders_db_path=db_path,
-        sandbox=CodeSandbox(workdir=tmp_path / "wd", backend="isolated_python"),
+        sandbox=CodeSandbox(workdir=tmp_path / "wd", backend="isolated_python_dev_only", allow_insecure_dev_fallback=True),
     )
     hres = run_harness_loop(
         client=resume_client,

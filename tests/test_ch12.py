@@ -193,3 +193,28 @@ def test_single_vs_multi_agent_wall_clock_speedup_and_token_multiple(tmp_path: P
     table = format_comparison_table(single, multi)
     assert "faster" in table
     assert "tokens" in table
+    assert single.execution_mode == "live_llm"
+    assert multi.execution_mode == "live_llm"
+    assert single.model_used == "mock-multi-agent"
+    assert multi.model_used == "mock-multi-agent"
+    assert single.model_calls == 6  # 5 batches + 1 summary
+    assert multi.model_calls == 13  # 1 orch + 5 pricing + 5 policy + 1 verifier + 1 summariser
+    assert "Actual Model Calls" in table
+    assert "Verified Mismatches" in table
+
+    # Deterministic offline mode (use_llm=False) MUST report 0 model calls and mode warning
+    det_cfg = MultiAgentAuditConfig(
+        run_id="bench_det",
+        batch_size=100,
+        concurrency_limit=4,
+        use_llm=False,
+        store_root=tmp_path / "det_store",
+    )
+    det_single = run_single_agent_audit(det_cfg)
+    det_multi = run_multi_agent_audit(det_cfg)
+    assert det_single.execution_mode == "deterministic_offline"
+    assert det_multi.execution_mode == "deterministic_offline"
+    assert det_single.model_calls == 0 and det_multi.model_calls == 0
+    assert det_single.model_used == "none (deterministic)"
+    det_table = format_comparison_table(det_single, det_multi)
+    assert "deterministic_offline mode (0 actual LLM calls)" in det_table

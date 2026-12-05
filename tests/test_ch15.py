@@ -370,3 +370,442 @@ def test_admin_ui_security_headers_cookie_session_and_csrf_enforcement(tmp_path:
     finally:
         srv.should_exit = True
         th.join(timeout=3)
+
+
+def test_cross_tenant_and_role_response_cache_isolation(tmp_path: Path):
+    store = ProductionStore(db_path=tmp_path / "cache_iso.db")
+
+    class PromptEchoMock:
+        def __init__(self):
+            self.calls = 0
+
+        def generate(self, messages, system=None, max_tokens=200, **kwargs) -> ModelResponse:
+            self.calls += 1
+            text = messages[-1].content if isinstance(messages, list) else str(messages)
+            content = f"reply-call-{self.calls}: {text}"
+            if "leak-pii" in text:
+                content = "Customer phone is 555-123-4567 and SSN 123-45-6789."
+            return ModelResponse(
+                content=content,
+                model="gpt-6.2-sol",
+                provider="gpt",
+                usage=TokenUsage(input_tokens=40, output_tokens=15, total_tokens=55),
+                cost_usd=0.0002,
+            )
+
+    mock = PromptEchoMock()
+    gw = MeridianAIGateway(
+        store=store,
+        providers={"gpt": mock, "claude": mock},
+        traces_dir=tmp_path / "traces",
+        max_retries_per_provider=0,
+    )
+    from challenges.ch15_production.gateway import GatewayRequest
+    from challenges.ch15_production.storage import TenantPrincipal
+
+    ta_ops = store.authenticate("Bearer tok-tenant-a-ops")
+    ta_ro = store.authenticate("Bearer tok-tenant-a-ro")
+    tb_ops = store.authenticate("Bearer tok-tenant-b-ops")
+    assert ta_ops and ta_ro and tb_ops
+
+    same_prompt = "What is our standard shipping transit time?"
+
+    # 1. Tenant A operator populates cache for (tenant_a, alice, operator, ask-on-write)
+    r1 = gw.execute(GatewayRequest(principal=ta_ops, session_id="s1", prompt=same_prompt, use_cache=True))
+    assert r1.cache_hit is False and mock.calls == 1
+
+    # 2. Tenant B operator submits the EXACT same prompt -> MUST NOT receive Tenant A's cached data
+    r2 = gw.execute(GatewayRequest(principal=tb_ops, session_id="s2", prompt=same_prompt, use_cache=True))
+    assert r2.cache_hit is False and mock.calls == 2
+    assert r2.content != r1.content
+
+    # 3. Same tenant (tenant_a) but different user & permission scope (viewer/read-only) -> cache miss
+    r3 = gw.execute(GatewayRequest(principal=ta_ro, session_id="s3", prompt=same_prompt, use_cache=True))
+    assert r3.cache_hit is False and mock.calls == 3
+
+    # 4. Repeat by Tenant A operator hits only Tenant A operator's own scoped cache
+    r4 = gw.execute(GatewayRequest(principal=ta_ops, session_id="s4", prompt=same_prompt, use_cache=True))
+    assert r4.cache_hit is True and mock.calls == 3
+    assert r4.content == r1.content
+
+    # 5. Audit tasks & responses triggering PII/secret redaction must NEVER be cached
+    p_custom = TenantPrincipal(token="t", user_id="u@a.test", tenant_id="tenant_a", role="operator")
+    audit1 = gw.execute(GatewayRequest(principal=p_custom, session_id="s5", prompt="audit pricing", task_type="audit", use_cache=True))
+    audit2 = gw.execute(GatewayRequest(principal=p_custom, session_id="s6", prompt="audit pricing", task_type="audit", use_cache=True))
+    assert audit1.cache_hit is False and audit2.cache_hit is False and mock.calls == 5
+
+    pii1 = gw.execute(GatewayRequest(principal=p_custom, session_id="s7", prompt="leak-pii test", use_cache=True))
+    pii2 = gw.execute(GatewayRequest(principal=p_custom, session_id="s8", prompt="leak-pii test", use_cache=True))
+    assert "[REDACTED_SSN]" in pii1.content
+    assert pii1.cache_hit is False and pii2.cache_hit is False and mock.calls == 7
+
+
+def test_tenant_id_collision_resistance_with_sha256_partitions(tmp_path: Path):
+    ts = TenantIsolatedStores(tenants_root=tmp_path / "tenants")
+    colliding_candidates = ["tenant/a", "tenant_a", "tenant:a", "tenant a", "tenant..a"]
+    dirs = [ts._tenant_dir(tid) for tid in colliding_candidates]
+    assert len({d.resolve() for d in dirs}) == len(colliding_candidates)
+
+    ts.write_tenant_memory("tenant/a", "Acme Corp", "tier", "SLASH_SECRET")
+    ts.write_tenant_memory("tenant_a", "Acme Corp", "tier", "UNDERSCORE_SECRET")
+    ts.ingest_tenant_document("tenant/a", "doc1", "Confidential slash contract alpha")
+    ts.ingest_tenant_document("tenant_a", "doc1", "Confidential underscore contract beta")
+
+    mem_slash = ts.read_tenant_memory("tenant/a", "Acme Corp")
+    mem_under = ts.read_tenant_memory("tenant_a", "Acme Corp")
+    assert mem_slash["facts"]["tier"] == "SLASH_SECRET"
+    assert mem_under["facts"]["tier"] == "UNDERSCORE_SECRET"
+
+    hits_slash = ts.query_tenant_documents("tenant/a", "contract")
+    hits_under = ts.query_tenant_documents("tenant_a", "contract")
+    assert len(hits_slash) == 1 and hits_slash[0]["tenant_id"] == "tenant/a" and "alpha" in hits_slash[0]["text"]
+    assert len(hits_under) == 1 and hits_under[0]["tenant_id"] == "tenant_a" and "beta" in hits_under[0]["text"]
+
+
+def _start_resp_mock_redis():
+    kv: dict[str, tuple[float | None, str]] = {}
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(8)
+    port = srv.getsockname()[1]
+    stop_flag = threading.Event()
+
+    def _read_cmd(conn: socket.socket, buf: bytearray):
+        def _line():
+            while b"\r\n" not in buf:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    return None
+                buf.extend(chunk)
+            idx = buf.index(b"\r\n")
+            res = bytes(buf[:idx])
+            del buf[: idx + 2]
+            return res
+
+        first = _line()
+        if first is None:
+            return None
+        count = int(first[1:])
+        args = []
+        for _ in range(count):
+            hdr = _line()
+            ln = int(hdr[1:])
+            while len(buf) < ln + 2:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    return None
+                buf.extend(chunk)
+            args.append(bytes(buf[:ln]).decode("utf-8"))
+            del buf[: ln + 2]
+        return args
+
+    def _handle(conn: socket.socket):
+        buf = bytearray()
+        with conn:
+            while not stop_flag.is_set():
+                args = _read_cmd(conn, buf)
+                if not args:
+                    break
+                cmd = args[0].upper()
+                if cmd == "PING":
+                    conn.sendall(b"+PONG\r\n")
+                elif cmd == "GET":
+                    item = kv.get(args[1])
+                    if not item or (item[0] is not None and time.time() >= item[0]):
+                        kv.pop(args[1], None)
+                        conn.sendall(b"$-1\r\n")
+                    else:
+                        bval = item[1].encode("utf-8")
+                        conn.sendall(f"${len(bval)}\r\n".encode("ascii") + bval + b"\r\n")
+                elif cmd == "SET":
+                    ttl = int(args[4]) if len(args) >= 5 and args[3].upper() == "EX" else None
+                    exp = (time.time() + ttl) if ttl else None
+                    kv[args[1]] = (exp, args[2])
+                    conn.sendall(b"+OK\r\n")
+                elif cmd == "DEL":
+                    removed = 1 if kv.pop(args[1], None) is not None else 0
+                    conn.sendall(f":{removed}\r\n".encode("ascii"))
+                elif cmd == "INCR":
+                    cur = int(kv.get(args[1], (None, "0"))[1]) + 1
+                    kv[args[1]] = (kv.get(args[1], (None, "0"))[0], str(cur))
+                    conn.sendall(f":{cur}\r\n".encode("ascii"))
+                elif cmd == "EXPIRE":
+                    if args[1] in kv:
+                        kv[args[1]] = (time.time() + int(args[2]), kv[args[1]][1])
+                        conn.sendall(b":1\r\n")
+                    else:
+                        conn.sendall(b":0\r\n")
+                else:
+                    conn.sendall(b"-ERR unknown\r\n")
+
+    def _accept_loop():
+        srv.settimeout(0.2)
+        while not stop_flag.is_set():
+            try:
+                conn, _ = srv.accept()
+                threading.Thread(target=_handle, args=(conn,), daemon=True).start()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+
+    th = threading.Thread(target=_accept_loop, daemon=True)
+    th.start()
+    return port, stop_flag, srv
+
+
+def test_horizontal_scaling_multi_replica_sessions_shared_redis_and_fail_closed(tmp_path: Path, monkeypatch):
+    from challenges.ch15_production.shared_state import SharedStateBackend
+    from starlette.testclient import TestClient
+
+    # 1. DESK_REQUIRE_SHARED_STORAGE=1 fails closed without PostgreSQL/Redis
+    monkeypatch.setenv("DESK_REQUIRE_SHARED_STORAGE", "1")
+    monkeypatch.delenv("DESK_DATABASE_URL", raising=False)
+    monkeypatch.delenv("DESK_REDIS_URL", raising=False)
+    with pytest.raises(RuntimeError, match="DESK_REQUIRE_SHARED_STORAGE=1"):
+        ProductionStore(db_path=tmp_path / "should_fail.db")
+    with pytest.raises(RuntimeError, match="DESK_REQUIRE_SHARED_STORAGE=1"):
+        SharedStateBackend()
+    monkeypatch.delenv("DESK_REQUIRE_SHARED_STORAGE", raising=False)
+
+    # 2. Live RESP2 Redis backend + two independent Starlette app replicas sharing state
+    port, stop_flag, srv_sock = _start_resp_mock_redis()
+    try:
+        shared_store = ProductionStore(db_path=tmp_path / "shared_multi.db")
+        shared_redis = SharedStateBackend(redis_url=f"redis://127.0.0.1:{port}/0", sql_store=shared_store)
+        shared_store.shared_state = shared_redis
+
+        gw1 = MeridianAIGateway(
+            store=shared_store,
+            providers={"gpt": FastMockProvider("gpt", "gpt-6.2-sol"), "claude": FastMockProvider("claude", "claude-sonnet-5-5")},
+            shared_state=shared_redis,
+            traces_dir=tmp_path / "traces",
+        )
+        gw2 = MeridianAIGateway(
+            store=shared_store,
+            providers={"gpt": FastMockProvider("gpt", "gpt-6.2-sol"), "claude": FastMockProvider("claude", "claude-sonnet-5-5")},
+            shared_state=shared_redis,
+            traces_dir=tmp_path / "traces",
+        )
+        ts = TenantIsolatedStores(tenants_root=tmp_path / "tenants", shared_store=shared_store)
+        rel = ReleaseManager(releases_dir=tmp_path / "releases", shared_store=shared_store)
+
+        app_replica_1 = create_production_app(store=shared_store, gateway=gw1, tenant_stores=ts, release_mgr=rel, shared_state=shared_redis)
+        app_replica_2 = create_production_app(store=shared_store, gateway=gw2, tenant_stores=ts, release_mgr=rel, shared_state=shared_redis)
+
+        c1 = TestClient(app_replica_1)
+        c2 = TestClient(app_replica_2)
+
+        # Login on Replica 1 -> copy session cookie to Replica 2 -> works seamlessly!
+        login = c1.post("/v1/auth/session", json={"token": "tok-tenant-a-ops"})
+        assert login.status_code == 200
+        csrf_tok = login.json()["csrf_token"]
+        c2.cookies.update(c1.cookies)
+
+        me2 = c2.get("/v1/auth/me")
+        assert me2.status_code == 200 and me2.json()["tenant_id"] == "tenant_a"
+
+        job2 = c2.post("/v1/jobs", headers={"X-CSRF-Token": csrf_tok}, json={"task": "Replica 2 shared job"})
+        assert job2.status_code == 202
+
+        # Tenant memory & docs written on Replica 1 are readable on Replica 2 via shared_store
+        assert (
+            c1.post(
+                "/v1/tenant/memory",
+                headers={"X-CSRF-Token": csrf_tok},
+                json={"customer": "Apex Shared", "key": "carrier", "value": "Old Dominion"},
+            ).status_code
+            == 200
+        )
+        mem2 = c2.get("/v1/tenant/memory/Apex Shared")
+        assert mem2.status_code == 200 and mem2.json()["facts"]["carrier"] == "Old Dominion"
+
+        assert (
+            c1.post(
+                "/v1/tenant/docs",
+                headers={"X-CSRF-Token": csrf_tok},
+                json={"doc_id": "shared_sla", "text": "Shared replica delivery SLA 48h"},
+            ).status_code
+            == 200
+        )
+        docs2 = c2.get("/v1/tenant/docs/search", params={"q": "delivery SLA"})
+        assert docs2.status_code == 200 and len(docs2.json()["results"]) == 1
+
+        # Logout on Replica 2 invalidates session on Replica 1 too
+        out2 = c2.post("/v1/auth/logout", headers={"X-CSRF-Token": csrf_tok})
+        assert out2.status_code == 200
+        assert c1.get("/v1/auth/me").status_code == 401
+    finally:
+        stop_flag.set()
+        srv_sock.close()
+
+
+def test_auth_hardening_oidc_jwt_expiry_revocation_rotation_and_write_scopes(tmp_path: Path, monkeypatch):
+    import jwt as pyjwt
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from starlette.testclient import TestClient
+    from challenges.ch08_mcp.meridian_ops_server import MeridianTokenVerifier
+    from challenges.ch15_production.storage import OIDCJWTValidator, TenantPrincipal
+
+    # 1. Production mode NEVER permits built-in dev tokens even if allow_default_tokens=True
+    monkeypatch.setenv("DESK_PRODUCTION_MODE", "1")
+    monkeypatch.delenv("DESK_API_TOKENS_JSON", raising=False)
+    monkeypatch.delenv("DESK_ADMIN_TOKEN", raising=False)
+    with pytest.raises(RuntimeError, match="built-in dev tokens are forbidden"):
+        ProductionStore(db_path=tmp_path / "prod_strict.db", allow_default_tokens=True)
+    monkeypatch.delenv("DESK_PRODUCTION_MODE", raising=False)
+
+    # 2. Ephemeral RSA keypair for OIDC RS256 verification & key-confusion rejection
+    priv_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    priv_pem = priv_key.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.PKCS8,
+        encryption_algorithm=serialization.NoEncryption(),
+    ).decode("utf-8")
+    pub_pem = priv_key.public_key().public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    ).decode("utf-8")
+
+    oidc = OIDCJWTValidator(public_key_pem=pub_pem, issuer="https://idp.meridian.test", audience="desk-api")
+    store = ProductionStore(db_path=tmp_path / "auth_hardened.db", oidc_validator=oidc)
+
+    now = int(time.time())
+    valid_jwt = pyjwt.encode(
+        {
+            "sub": "oidc-alice@tenanta.example",
+            "tenant_id": "tenant_a",
+            "role": "operator",
+            "permission_mode": "ask-on-write",
+            "iss": "https://idp.meridian.test",
+            "aud": "desk-api",
+            "jti": "jti-valid-001",
+            "exp": now + 300,
+        },
+        priv_pem,
+        algorithm="RS256",
+    )
+    expired_jwt = pyjwt.encode(
+        {"sub": "u", "tenant_id": "tenant_a", "iss": "https://idp.meridian.test", "aud": "desk-api", "exp": now - 60},
+        priv_pem,
+        algorithm="RS256",
+    )
+    wrong_aud_jwt = pyjwt.encode(
+        {"sub": "u", "tenant_id": "tenant_a", "iss": "https://idp.meridian.test", "aud": "other", "exp": now + 300},
+        priv_pem,
+        algorithm="RS256",
+    )
+    alg_none_jwt = pyjwt.encode(
+        {"sub": "u", "tenant_id": "tenant_a", "exp": now + 300},
+        "",
+        algorithm="none",
+    )
+
+    p_oidc = store.authenticate(f"Bearer {valid_jwt}")
+    assert p_oidc is not None and p_oidc.tenant_id == "tenant_a" and p_oidc.mcp_scopes() == ["read", "write"]
+    assert store.authenticate(f"Bearer {expired_jwt}") is None
+    assert store.authenticate(f"Bearer {wrong_aud_jwt}") is None
+    assert store.authenticate(f"Bearer {alg_none_jwt}") is None
+
+    # 3. Token expiry, revocation (kills active sessions too), and rotation
+    store.register_token(
+        TenantPrincipal(
+            token="tok-expired-1",
+            user_id="exp@tenanta.example",
+            tenant_id="tenant_a",
+            role="operator",
+            expires_at=time.time() - 5,
+        )
+    )
+    assert store.authenticate("Bearer tok-expired-1") is None
+
+    app = create_production_app(
+        store=store,
+        gateway=MeridianAIGateway(store=store, providers={"gpt": FastMockProvider("gpt", "gpt-6.2-sol")}, traces_dir=tmp_path / "traces"),
+        tenant_stores=TenantIsolatedStores(tenants_root=tmp_path / "tenants"),
+        release_mgr=ReleaseManager(releases_dir=tmp_path / "releases"),
+    )
+    client = TestClient(app)
+
+    # Viewer/read-only token MUST receive 403 on ALL write/admin endpoints
+    ro_hdr = {"Authorization": "Bearer tok-tenant-a-ro"}
+    assert client.post("/v1/jobs", headers=ro_hdr, json={"task": "write"}).status_code == 403
+    assert client.post("/v1/tenant/memory", headers=ro_hdr, json={"customer": "c", "key": "k", "value": "v"}).status_code == 403
+    assert client.post("/v1/tenant/docs", headers=ro_hdr, json={"doc_id": "d", "text": "t"}).status_code == 403
+    assert client.post("/v1/feedback", headers=ro_hdr, json={"prompt": "p", "response": "r", "rating": 5}).status_code == 403
+    assert client.post("/v1/admin/tokens/revoke", headers=ro_hdr, json={"token": "tok-tenant-b-ops"}).status_code == 403
+    assert client.post("/v1/admin/tokens/rotate", headers=ro_hdr, json={"token": "tok-tenant-a-ops"}).status_code == 403
+
+    # Non-admin operator also blocked from admin token rotation/revocation
+    op_hdr = {"Authorization": "Bearer tok-tenant-a-ops"}
+    assert client.post("/v1/admin/tokens/rotate", headers=op_hdr, json={"token": "tok-tenant-a-ops"}).status_code == 403
+
+    # Cookie session for tenant-a-ops -> admin revokes tok-tenant-a-ops -> cookie & bearer immediately fail
+    ui_login = client.post("/v1/auth/session", json={"token": "tok-tenant-a-ops"})
+    assert ui_login.status_code == 200
+    assert client.get("/v1/auth/me").status_code == 200
+
+    adm_hdr = {"Authorization": "Bearer tok-admin"}
+    rot = client.post("/v1/admin/tokens/rotate", headers=adm_hdr, json={"token": "tok-tenant-a-ops", "ttl_seconds": 3600})
+    assert rot.status_code == 200
+    new_tok = rot.json()["token"]
+    assert new_tok.startswith("mdk_rot_")
+    assert client.get("/v1/auth/me", headers=op_hdr).status_code == 401
+    assert client.get("/v1/auth/me").status_code == 401  # UI cookie invalidated upon rotation/revocation!
+    assert client.get("/v1/auth/me", headers={"Authorization": f"Bearer {new_tok}"}).status_code == 200
+
+    # Revoking OIDC jti blocks further reuse of the valid JWT
+    assert client.post("/v1/admin/tokens/revoke", headers=adm_hdr, json={"token_id": "jti-valid-001"}).status_code == 200
+    assert store.authenticate(f"Bearer {valid_jwt}") is None
+
+    # 4. MCP MeridianTokenVerifier propagates TenantPrincipal scopes cleanly
+    import asyncio
+    verifier = MeridianTokenVerifier(prod_store=store)
+    ro_mcp = asyncio.run(verifier.verify_token("tok-tenant-a-ro"))
+    new_mcp = asyncio.run(verifier.verify_token(new_tok))
+    revoked_mcp = asyncio.run(verifier.verify_token("tok-tenant-a-ops"))
+    assert ro_mcp is not None and ro_mcp.scopes == ["read"]
+    assert new_mcp is not None and new_mcp.scopes == ["read", "write"]
+    assert revoked_mcp is None
+
+
+def test_session_workdir_path_traversal_blocked_and_server_uuid_enforced(tmp_path: Path):
+    from starlette.testclient import TestClient
+    from challenges.ch15_production.server import resolve_session_workdir
+
+    wd_root = (tmp_path / "workdirs").resolve()
+    wd_root.mkdir(parents=True, exist_ok=True)
+
+    # 1. Direct helper blocks path traversal and absolute escape attempts
+    for bad_sid in ["../../etc", "../outside", "/tmp/evil", "sub/dir", "a\\b", ".", ".."]:
+        with pytest.raises(ValueError):
+            resolve_session_workdir(wd_root, bad_sid)
+
+    # 2. HTTP endpoints reject traversal session_id values with 400
+    store = ProductionStore(db_path=tmp_path / "trav.db")
+    gw = MeridianAIGateway(store=store, providers={"gpt": FastMockProvider("gpt", "gpt-6.2-sol")}, traces_dir=tmp_path / "traces")
+    ts = TenantIsolatedStores(tenants_root=tmp_path / "tenants")
+    app = create_production_app(store=store, gateway=gw, tenant_stores=ts, release_mgr=ReleaseManager(releases_dir=tmp_path / "releases"))
+    client = TestClient(app)
+    hdr = {"Authorization": "Bearer tok-tenant-a-ops"}
+
+    for bad_sid in ["../../etc/passwd", "../escape", "/etc", "dir/nested"]:
+        r_job = client.post("/v1/jobs", headers=hdr, json={"task": "Audit", "session_id": bad_sid})
+        assert r_job.status_code == 400
+        r_chat = client.post("/v1/chat", headers=hdr, json={"prompt": "Hi", "session_id": bad_sid})
+        assert r_chat.status_code == 400
+
+    # 3. Even if a raw DB row contains a poisoned session_id, BackgroundJobWorker uses a server UUID workdir inside workdirs_root
+    principal = store.authenticate("Bearer tok-tenant-a-ops")
+    assert principal is not None
+    poisoned_jid = store.submit_job(principal=principal, task="Safe workdir test", session_id="../../etc/cron.d", total_steps=1)
+    worker = BackgroundJobWorker("w_trav", store, gw, ts, workdirs_root=wd_root, step_delay_s=0.0)
+    worker.process_one()
+    job_rec = store.get_job(poisoned_jid, tenant_id="tenant_a")
+    assert job_rec is not None and job_rec["status"] == "completed"
+    actual_wd = Path(job_rec["result"]["session_workdir"]).resolve()
+    assert str(actual_wd).startswith(str(wd_root) + os.sep)
+    assert actual_wd.name.startswith("wd_")
+
+

@@ -54,6 +54,7 @@ class HarnessConfig:
     mode: PermissionMode = "ask-on-write"
     non_interactive: bool = False
     sandbox_backend: SandboxBackend = "auto"
+    allow_insecure_sandbox_fallback: bool = False
     allow_sandbox_network: bool = False
     sandbox_workdir: Optional[Path] = None
     sessions_root: Optional[Path] = None
@@ -140,6 +141,7 @@ def run_harness_loop(
         workdir=workdir,
         allow_network=cfg.allow_sandbox_network,
         backend=cfg.sandbox_backend,
+        allow_insecure_dev_fallback=cfg.allow_insecure_sandbox_fallback,
     )
     scratchpad = SessionScratchpad(session_id=cfg.session_id)
     hygiene = ToolResultHygiene(max_inline_chars=cfg.max_inline_tool_chars)
